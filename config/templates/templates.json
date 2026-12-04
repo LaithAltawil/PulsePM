@@ -1,0 +1,72 @@
+[
+  {
+    "id": "dev",
+    "name": "Software Development",
+    "description": "Code-focused workflow with Kanban board, milestones, and Git/PR links.",
+    "default_modules": ["kanban", "sprints", "timeline", "git_links"],
+    "columns": ["backlog", "todo", "in_progress", "in_review", "done"],
+    "custom_field_schema": [
+      { "key": "stack", "label": "Tech Stack", "type": "text" },
+      { "key": "repo_url", "label": "Repository URL", "type": "url" },
+      { "key": "target_version", "label": "Target Version", "type": "text" }
+    ]
+  },
+  {
+    "id": "thesis",
+    "name": "Master's Thesis",
+    "description": "Academic thesis workflow with literature synthesis, experiments, chapter word-counts, and advisor notes.",
+    "default_modules": ["timeline", "literature", "experiments", "chapters", "advisor_notes"],
+    "columns": ["backlog", "todo", "in_progress", "advisor_review", "done"],
+    "custom_field_schema": [
+      { "key": "advisor", "label": "Advisor / Supervisor", "type": "text" },
+      { "key": "department", "label": "Department / University", "type": "text" },
+      { "key": "defense_target", "label": "Target Defense Date", "type": "date" },
+      { "key": "word_target", "label": "Total Word Target", "type": "number" }
+    ]
+  },
+  {
+    "id": "research",
+    "name": "University Research / Paper",
+    "description": "Focused research project tracking papers, experiments, and writing milestones.",
+    "default_modules": ["kanban", "sprints", "timeline", "literature", "experiments"],
+    "columns": ["backlog", "reading", "experimenting", "writing", "done"],
+    "custom_field_schema": [
+      { "key": "venue", "label": "Target Venue / Course", "type": "text" },
+      { "key": "submission_deadline", "label": "Submission Deadline", "type": "date" },
+      { "key": "coauthors", "label": "Collaborators", "type": "text" }
+    ]
+  },
+  {
+    "id": "hybrid",
+    "name": "Hybrid CS/ML Thesis & Engineering",
+    "description": "Full stack combining dev Kanban + Git tracking with literature review, experiments, chapters, and advisor notes.",
+    "default_modules": ["kanban", "sprints", "timeline", "git_links", "literature", "experiments", "chapters", "advisor_notes"],
+    "columns": ["backlog", "todo", "in_progress", "in_review", "done"],
+    "custom_field_schema": [
+      { "key": "advisor", "label": "Advisor", "type": "text" },
+      { "key": "stack", "label": "Tech / ML Stack", "type": "text" },
+      { "key": "defense_target", "label": "Target Defense Date", "type": "date" }
+    ]
+  },
+  {
+    "id": "life_area",
+    "name": "Personal Life Area",
+    "description": "Organize a life pillar (Health, Home, Finance, Learning) with habits, goals, checklists, and notes.",
+    "default_modules": ["kanban", "habits", "goals", "notes", "timeline"],
+    "columns": ["backlog", "todo", "in_progress", "done"],
+    "custom_field_schema": [
+      { "key": "area_focus", "label": "Primary Focus", "type": "text" },
+      { "key": "review_cadence", "label": "Review Cadence", "type": "text" }
+    ]
+  },
+  {
+    "id": "personal_sprint",
+    "name": "Personal Agile Sprint",
+    "description": "Apply weekly Agile sprints, goals, and notes to personal projects, errands, and life upgrades.",
+    "default_modules": ["kanban", "sprints", "goals", "notes"],
+    "columns": ["backlog", "todo", "in_progress", "done"],
+    "custom_field_schema": [
+      { "key": "quarter_theme", "label": "Quarter Theme", "type": "text" }
+    ]
+  }
+]

@@ -1,0 +1,152 @@
+[
+  {
+    "id": "kanban",
+    "name": "Kanban Board",
+    "category": "core",
+    "description": "Drag-and-drop Agile board with active sprint scoping, WIP limits, story points, inline quick-add, and blocked flags.",
+    "storage": "tasks",
+    "statuses": ["backlog", "todo", "in_progress", "in_review", "done"],
+    "fields": []
+  },
+  {
+    "id": "sprints",
+    "name": "Sprints & Metrics",
+    "category": "core",
+    "description": "Sprint planning, backlog grooming, Fibonacci sizing, burndown & velocity charts, cycle time, and retrospectives.",
+    "storage": "sprints",
+    "statuses": ["planned", "active", "completed"],
+    "fields": []
+  },
+  {
+    "id": "timeline",
+    "name": "Milestones & Deadlines",
+    "category": "core",
+    "description": "Releases, academic deadlines, defense dates, and milestone countdowns.",
+    "storage": "milestones",
+    "statuses": ["upcoming", "in_progress", "completed", "missed"],
+    "fields": []
+  },
+  {
+    "id": "git_links",
+    "name": "Git & Artifacts",
+    "category": "dev",
+    "description": "Tracked repositories, branches, worktrees, pull requests, and build status.",
+    "storage": "module_items",
+    "statuses": ["active", "merged", "closed"],
+    "fields": [
+      { "key": "kind", "label": "Type", "type": "select", "options": ["branch", "pr", "commit", "worktree", "doc"] },
+      { "key": "ref_name", "label": "Branch / Ref", "type": "text" },
+      { "key": "url", "label": "URL / Path", "type": "url" },
+      { "key": "agent", "label": "Agent", "type": "text" },
+      { "key": "ci_status", "label": "Checks", "type": "select", "options": ["passing", "failing", "pending", "unknown"] },
+      { "key": "notes", "label": "Notes", "type": "textarea" }
+    ]
+  },
+  {
+    "id": "literature",
+    "name": "Literature Review",
+    "category": "academic",
+    "description": "Paper synthesis matrix with reading status, DOI/BibTeX, key findings, and research gaps.",
+    "storage": "module_items",
+    "statuses": ["to_read", "skimmed", "deep_read", "synthesized", "cited"],
+    "fields": [
+      { "key": "authors", "label": "Authors", "type": "text" },
+      { "key": "year", "label": "Year", "type": "number" },
+      { "key": "venue", "label": "Venue / Journal", "type": "text" },
+      { "key": "doi_url", "label": "DOI / URL", "type": "url" },
+      { "key": "cite_key", "label": "BibTeX Key", "type": "text" },
+      { "key": "bibtex", "label": "BibTeX", "type": "textarea" },
+      { "key": "theme", "label": "Theme / Tag", "type": "text" },
+      { "key": "chapter", "label": "Target Chapter", "type": "text" },
+      { "key": "key_findings", "label": "Key Findings", "type": "textarea" },
+      { "key": "research_gap", "label": "Gap / Critique", "type": "textarea" }
+    ]
+  },
+  {
+    "id": "experiments",
+    "name": "Experiment Log",
+    "category": "academic",
+    "description": "Reproducible trial runs tracking hypotheses, configs, dataset/code versions, and metrics.",
+    "storage": "module_items",
+    "statuses": ["planned", "running", "pass", "fail", "inconclusive"],
+    "fields": [
+      { "key": "hypothesis", "label": "Hypothesis", "type": "textarea" },
+      { "key": "parameters", "label": "Parameters / Config", "type": "textarea" },
+      { "key": "dataset", "label": "Dataset / Input", "type": "text" },
+      { "key": "code_version", "label": "Git Commit / Version", "type": "text" },
+      { "key": "metrics", "label": "Metrics / Results", "type": "textarea" },
+      { "key": "conclusion", "label": "Takeaway / Next Step", "type": "textarea" }
+    ]
+  },
+  {
+    "id": "chapters",
+    "name": "Chapters & Writing",
+    "category": "academic",
+    "description": "Section-by-section writing tracker with word counts, draft stages, and revision status.",
+    "storage": "module_items",
+    "statuses": ["outline", "draft", "advisor_review", "revised", "final"],
+    "fields": [
+      { "key": "section_code", "label": "Chapter / Section", "type": "text" },
+      { "key": "word_count", "label": "Current Words", "type": "number" },
+      { "key": "word_target", "label": "Target Words", "type": "number" },
+      { "key": "file_path", "label": "Draft File / Overleaf URL", "type": "text" },
+      { "key": "summary", "label": "Scope / Outline Notes", "type": "textarea" }
+    ]
+  },
+  {
+    "id": "advisor_notes",
+    "name": "Advisor & Meetings",
+    "category": "academic",
+    "description": "Supervisor meeting agendas, requested revisions, sign-offs, and action items.",
+    "storage": "module_items",
+    "statuses": ["open", "addressed", "signed_off"],
+    "fields": [
+      { "key": "meeting_date", "label": "Meeting Date", "type": "date" },
+      { "key": "advisor", "label": "Advisor / Reviewer", "type": "text" },
+      { "key": "agenda", "label": "Agenda", "type": "textarea" },
+      { "key": "feedback", "label": "Feedback / Critique", "type": "textarea" },
+      { "key": "action_items", "label": "Action Items", "type": "textarea" }
+    ]
+  },
+  {
+    "id": "habits",
+    "name": "Habits & Routines",
+    "category": "life",
+    "description": "Daily and weekly habit tracker with 14-day streak grid, completion rates, and Today view sync.",
+    "storage": "module_items",
+    "statuses": ["active", "paused"],
+    "fields": [
+      { "key": "frequency", "label": "Frequency", "type": "select", "options": ["daily", "weekly"] },
+      { "key": "target_per_week", "label": "Target / Week", "type": "number" },
+      { "key": "color", "label": "Accent Color", "type": "text" },
+      { "key": "notes", "label": "Cue / Notes", "type": "textarea" }
+    ]
+  },
+  {
+    "id": "goals",
+    "name": "Goals & OKRs",
+    "category": "life",
+    "description": "Quarterly, semester, and life-horizon goals with key result checklists and progress tracking.",
+    "storage": "module_items",
+    "statuses": ["active", "achieved", "paused"],
+    "fields": [
+      { "key": "horizon", "label": "Horizon", "type": "select", "options": ["quarter", "semester", "year", "life"] },
+      { "key": "target_date", "label": "Target Date", "type": "date" },
+      { "key": "progress", "label": "Progress %", "type": "number" },
+      { "key": "why", "label": "Why It Matters", "type": "textarea" }
+    ]
+  },
+  {
+    "id": "notes",
+    "name": "Notes & Checklists",
+    "category": "life",
+    "description": "Lightweight Markdown scratchpad, checklists, and personal knowledge notes with live preview.",
+    "storage": "module_items",
+    "statuses": ["active", "archived"],
+    "fields": [
+      { "key": "body", "label": "Markdown Content", "type": "textarea" },
+      { "key": "tags", "label": "Tags", "type": "text" },
+      { "key": "pinned", "label": "Pinned", "type": "boolean" }
+    ]
+  }
+]

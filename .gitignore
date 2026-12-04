@@ -1,0 +1,11 @@
+/target
+*.db
+*.db-wal
+*.db-shm
+secrets.env
+.env
+*.env
+*.log
+mcp_token.txt
+.DS_Store
+Thumbs.db
