@@ -389,6 +389,7 @@ pre {
   position: sticky;
   top: 0;
   z-index: 30;
+  overflow-x: hidden;
 }
 
 .sidebar-header {
@@ -2268,21 +2269,27 @@ tr:focus-within .btn-reveal,
 /* ---------- 27. Spaces & Domain Switcher (Monochrome-First Chrome) ---------- */
 .domain-switcher {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 3px;
-  padding: 3px;
+  gap: 4px;
+  padding: 4px;
+  width: 100%;
+  max-width: 100%;
+  overflow: hidden;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-subtle);
   background: var(--surface);
 }
 
 .domain-pill {
-  flex: 1;
+  flex: 1 1 calc(50% - 4px);
+  min-width: 0;
+  max-width: 100%;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
-  padding: 5px 7px;
+  gap: 5px;
+  padding: 5px 8px;
   border-radius: calc(var(--radius-sm) - 2px);
   border: 1px solid transparent;
   background: transparent;
@@ -2293,6 +2300,17 @@ tr:focus-within .btn-reveal,
   cursor: pointer;
   transition: background 0.12s, color 0.12s, border-color 0.12s;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.domain-pill > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#sidebar-domain-switcher .space-icon {
+  display: none;
 }
 
 .domain-pill:hover {
