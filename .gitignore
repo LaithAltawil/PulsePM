@@ -9,3 +9,5 @@ secrets.env
 mcp_token.txt
 .DS_Store
 Thumbs.db
+ROADMAP_V1_PLAN.md
+.local/

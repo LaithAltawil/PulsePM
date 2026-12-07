@@ -138,6 +138,18 @@ Install `pms.exe` to `~/.pms/bin/`, generate locked `~/.pms/secrets.env`, and re
 
 ---
 
+## What's Next (Road to v1.0)
+
+PulsePM is actively evolving toward a **v1.0** release while keeping its core promise—a single lightweight binary, ultra-low RAM, zero runtime bloat, and full local ownership:
+
+- **Universal Views & Linking** — Calendar and Gantt/Timeline lenses across any module, Kanban swimlanes, saved cross-space views, and bidirectional links/backlinks between tasks, goals, notes, and research items.
+- **Local Automations & Deep Focus** — Lightweight built-in rules, recurring workflows, a built-in deep-work focus timer, and optional local Git / BibTeX / notification integrations.
+- **Unified Search & Markdown Sync** — Instant full-text search across all spaces, recoverable trash/undo, and optional two-way sync with local Markdown folders (e.g., Obsidian / Git).
+- **Multi-Platform & Desktop Distribution** — Prebuilt cross-platform binaries (Windows, Linux, macOS, ARM64/Raspberry Pi), a minimal Docker image, and an optional native desktop tray wrapper.
+- **Ecosystem & AI-Native MCP 2.0** — First-run setup Blueprints, community drop-in plugins, self-describing MCP schemas for custom modules, encrypted cloud backups, and passkey/2FA authentication.
+
+---
+
 ## Documentation
 
 - **[ARCHITECTURE.md](ARCHITECTURE.md)** — Repository map, data contracts, REST routes, and frontend module architecture.
