@@ -2,10 +2,16 @@ import { api } from './core/api.js';
 import { store, escapeHtml, formatRelative, formatDate } from './core/store.js';
 import { initPalette } from './core/palette.js';
 import { initShortcuts } from './core/shortcuts.js';
+import { renderCustomize } from './views/customize.js';
 
 const DOMAIN_STORAGE_KEY = 'pms_domain';
-const VALID_DOMAINS = new Set(['all', 'dev', 'academic', 'life']);
-const VALID_PROJECT_DOMAINS = new Set(['dev', 'academic', 'life']);
+const SPACE_ID_RE = /^[a-z0-9_-]{1,32}$/;
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{3,8}$/;
+const DEFAULT_SPACES = [
+  { id: 'dev', name: 'Engineering', icon: '⌘', color: '#6366f1', position: 0 },
+  { id: 'academic', name: 'Academic', icon: '◎', color: '#0ea5e9', position: 1 },
+  { id: 'life', name: 'Life', icon: '✦', color: '#10b981', position: 2 },
+];
 
 let paletteHandle = null;
 let shortcutsHandle = null;
@@ -23,11 +29,25 @@ store.state.activeDomain = activeDomain;
 function loadInitialDomain() {
   try {
     const saved = localStorage.getItem(DOMAIN_STORAGE_KEY);
-    if (saved && VALID_DOMAINS.has(saved)) return saved;
+    if (saved === 'all' || (saved && SPACE_ID_RE.test(saved))) return saved;
   } catch {
     // ignore storage access issues
   }
   return 'all';
+}
+
+function getSpaces() {
+  const list =
+    Array.isArray(store.state.spaces) && store.state.spaces.length > 0
+      ? store.state.spaces
+      : DEFAULT_SPACES;
+  return [...list].sort((a, b) => (a?.position ?? 0) - (b?.position ?? 0));
+}
+
+function safeSpaceColor(color) {
+  return typeof color === 'string' && HEX_COLOR_RE.test(color.trim())
+    ? color.trim()
+    : '#6366f1';
 }
 
 function inferDomainFromTemplate(templateId) {
@@ -38,7 +58,7 @@ function inferDomainFromTemplate(templateId) {
 
 function getProjectDomain(project) {
   const d = project?.domain;
-  if (VALID_PROJECT_DOMAINS.has(d)) return d;
+  if (typeof d === 'string' && SPACE_ID_RE.test(d.trim())) return d.trim();
   return inferDomainFromTemplate(project?.template_id);
 }
 
@@ -69,6 +89,9 @@ function parseRoute() {
     if (query.has('lifecycle')) {
       return { name: 'projects', path: '/projects', query };
     }
+    if (store.state.preferences?.default_view === 'projects') {
+      return { name: 'projects', path: '/projects', query };
+    }
     return { name: 'today', path: '/today', query };
   }
 
@@ -82,6 +105,10 @@ function parseRoute() {
 
   if (path === '/review' || path === '/review/') {
     return { name: 'review', path: '/review', query };
+  }
+
+  if (path === '/customize' || path === '/customize/') {
+    return { name: 'customize', path: '/customize', query };
   }
 
   const projectMatch = /^\/project\/([^/]+)\/?$/.exec(path);
@@ -120,7 +147,12 @@ function pickProjectAgentState(agents, projectId) {
 }
 
 function setActiveDomain(nextDomain) {
-  const normalized = VALID_DOMAINS.has(nextDomain) ? nextDomain : 'all';
+  const spaces = getSpaces();
+  const valid =
+    nextDomain === 'all' ||
+    spaces.some((s) => s.id === nextDomain) ||
+    (typeof nextDomain === 'string' && SPACE_ID_RE.test(nextDomain));
+  const normalized = valid ? nextDomain : 'all';
   if (normalized === activeDomain) return;
   activeDomain = normalized;
   store.state.activeDomain = activeDomain;
@@ -260,12 +292,7 @@ function renderShell() {
         </div>
 
         <div class="sidebar-actions">
-          <div class="domain-switcher" id="sidebar-domain-switcher" role="group" aria-label="Life domain filter">
-            <button type="button" class="domain-pill${activeDomain === 'all' ? ' active' : ''}" data-domain-pill="all">All</button>
-            <button type="button" class="domain-pill domain-dev${activeDomain === 'dev' ? ' active' : ''}" data-domain-pill="dev">Dev</button>
-            <button type="button" class="domain-pill domain-academic${activeDomain === 'academic' ? ' active' : ''}" data-domain-pill="academic">Uni</button>
-            <button type="button" class="domain-pill domain-life${activeDomain === 'life' ? ' active' : ''}" data-domain-pill="life">Life</button>
-          </div>
+          <div class="domain-switcher" id="sidebar-domain-switcher" role="group" aria-label="Spaces filter"></div>
           <button type="button" class="search-trigger" id="sidebar-search-btn">
             <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
               <circle cx="9" cy="9" r="6" stroke="currentColor" stroke-width="1.7"/>
@@ -444,13 +471,52 @@ function closeMobileSidebar() {
 }
 
 function renderChrome() {
-  const { dashboard, sseConnected, theme } = store.state;
+  const { dashboard, sseConnected, theme, preferences } = store.state;
   const route = parseRoute();
+  const spaces = getSpaces();
 
-  // Domain pills
-  document.querySelectorAll('#sidebar-domain-switcher [data-domain-pill]').forEach((btn) => {
-    btn.classList.toggle('active', btn.getAttribute('data-domain-pill') === activeDomain);
-  });
+  if (
+    Array.isArray(store.state.spaces) &&
+    store.state.spaces.length > 0 &&
+    activeDomain !== 'all' &&
+    !store.state.spaces.some((s) => s.id === activeDomain)
+  ) {
+    activeDomain = 'all';
+    store.state.activeDomain = 'all';
+    try {
+      localStorage.setItem(DOMAIN_STORAGE_KEY, 'all');
+    } catch {
+      // ignore storage access issues
+    }
+  }
+
+  // Dynamic Spaces switcher
+  const switcherEl = document.getElementById('sidebar-domain-switcher');
+  if (switcherEl) {
+    const allBtnHtml = `<button type="button" class="domain-pill${activeDomain === 'all' ? ' active' : ''}" data-domain-pill="all">All</button>`;
+    const spacePillsHtml = spaces
+      .map((s) => {
+        const isActive = activeDomain === s.id;
+        const color = safeSpaceColor(s.color);
+        const iconHtml = s.icon
+          ? `<span class="space-icon" aria-hidden="true">${escapeHtml(s.icon)}</span>`
+          : '';
+        return `
+          <button
+            type="button"
+            class="domain-pill${isActive ? ' active' : ''}"
+            data-domain-pill="${escapeHtml(s.id)}"
+            title="${escapeHtml(s.name)}"
+          >
+            <span class="space-dot" style="background:${escapeHtml(color)};"></span>
+            ${iconHtml}
+            <span>${escapeHtml(s.name)}</span>
+          </button>
+        `;
+      })
+      .join('');
+    switcherEl.innerHTML = `${allBtnHtml}${spacePillsHtml}`;
+  }
 
   // SSE indicator
   const sseEl = document.getElementById('sse-indicator');
@@ -462,16 +528,19 @@ function renderChrome() {
   }
 
   // Theme button
+  const isLight =
+    theme === 'light' ||
+    theme === 'paper-light' ||
+    (typeof theme === 'string' && theme.endsWith('-light'));
   const themeLabel = document.getElementById('theme-label');
   const themeIcon = document.getElementById('theme-icon');
   if (themeLabel) {
-    themeLabel.textContent = theme === 'dark' ? 'Dark Mode' : 'Light Mode';
+    themeLabel.textContent = isLight ? 'Light Mode' : 'Dark Mode';
   }
   if (themeIcon) {
-    themeIcon.innerHTML =
-      theme === 'dark'
-        ? '<svg viewBox="0 0 20 20" fill="none" width="15" height="15"><path d="M16.5 11.8A7 7 0 0 1 8.2 3.5a7 7 0 1 0 8.3 8.3Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>'
-        : '<svg viewBox="0 0 20 20" fill="none" width="15" height="15"><circle cx="10" cy="10" r="3.5" stroke="currentColor" stroke-width="1.6"/><path d="M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2M4.7 4.7l1.4 1.4M13.9 13.9l1.4 1.4M15.3 4.7l-1.4 1.4M6.1 13.9l-1.4 1.4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
+    themeIcon.innerHTML = !isLight
+      ? '<svg viewBox="0 0 20 20" fill="none" width="15" height="15"><path d="M16.5 11.8A7 7 0 0 1 8.2 3.5a7 7 0 1 0 8.3 8.3Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>'
+      : '<svg viewBox="0 0 20 20" fill="none" width="15" height="15"><circle cx="10" cy="10" r="3.5" stroke="currentColor" stroke-width="1.6"/><path d="M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2M4.7 4.7l1.4 1.4M13.9 13.9l1.4 1.4M15.3 4.7l-1.4 1.4M6.1 13.9l-1.4 1.4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
   }
 
   // Sidebar navigation
@@ -491,6 +560,7 @@ function renderChrome() {
   const filterLifecycle = route.name === 'projects' ? route.query.get('lifecycle') : null;
   const isProjectsHome = route.name === 'projects' && !filterLifecycle;
   const isReview = route.name === 'review';
+  const isCustomize = route.name === 'customize';
 
   if (navEl) {
     const projectLinksHtml =
@@ -508,7 +578,8 @@ function renderChrome() {
                 ? `<span class="status-dot ${escapeHtml(getAgentBadgeClass(agentState))}" title="Agent ${escapeHtml(agentState)}"></span>`
                 : '<span class="status-dot dormant" title="No active agent"></span>';
               const domain = getProjectDomain(p);
-              const domainShort = domain === 'academic' ? 'uni' : domain;
+              const space = spaces.find((s) => s.id === domain);
+              const spaceTag = space ? space.name : domain === 'academic' ? 'uni' : domain;
 
               return `
                 <a
@@ -518,7 +589,7 @@ function renderChrome() {
                 >
                   ${dotHtml}
                   <span class="nav-item-label">${escapeHtml(p.name)}</span>
-                  <span class="nav-item-tag domain-${escapeHtml(domain)}">${escapeHtml(domainShort)}</span>
+                  <span class="nav-item-tag domain-${escapeHtml(domain)}">${escapeHtml(spaceTag)}</span>
                 </a>
               `;
             })
@@ -552,6 +623,15 @@ function renderChrome() {
             <path d="M4 5.5h12M4 10h8M4 14.5h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
           </svg>
           <span class="nav-item-label">Weekly Review</span>
+        </a>
+        <a href="#/customize" class="nav-item${isCustomize ? ' active' : ''}" data-nav-link>
+          <svg viewBox="0 0 20 20" fill="none" width="16" height="16" aria-hidden="true">
+            <path d="M4 6h8M15 6h1M4 10h2M9 10h7M4 14h5M12 14h4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+            <circle cx="13.5" cy="6" r="1.5" stroke="currentColor" stroke-width="1.5"/>
+            <circle cx="7.5" cy="10" r="1.5" stroke="currentColor" stroke-width="1.5"/>
+            <circle cx="10.5" cy="14" r="1.5" stroke="currentColor" stroke-width="1.5"/>
+          </svg>
+          <span class="nav-item-label">Customize</span>
         </a>
       </div>
 
@@ -606,6 +686,8 @@ function renderChrome() {
       crumbEl.innerHTML = `<span class="crumb-root">Today</span>`;
     } else if (route.name === 'review') {
       crumbEl.innerHTML = `<span class="crumb-root">Weekly Review</span>`;
+    } else if (route.name === 'customize') {
+      crumbEl.innerHTML = `<span class="crumb-root">Customize Studio</span>`;
     } else if (route.name === 'projects') {
       const suffix = filterLifecycle ? ` / ${filterLifecycle}` : '';
       crumbEl.innerHTML = `<span class="crumb-root">Projects</span>${suffix ? `<span class="crumb-sep">${escapeHtml(suffix)}</span>` : ''}`;
@@ -626,9 +708,17 @@ function renderChrome() {
 
   const agentsEl = document.getElementById('topbar-agents');
   if (agentsEl) {
-    if (agents.length === 0) {
-      agentsEl.innerHTML = `<span class="agent-strip-empty">No agents online</span>`;
+    const homeWidgets = preferences?.home_widgets;
+    const agentsWidget = Array.isArray(homeWidgets)
+      ? homeWidgets.find((w) => w && w.id === 'agents')
+      : null;
+    const agentsEnabled = agentsWidget ? agentsWidget.enabled !== false : true;
+
+    if (!agentsEnabled || agents.length === 0) {
+      agentsEl.innerHTML = '';
+      agentsEl.classList.add('hidden');
     } else {
+      agentsEl.classList.remove('hidden');
       const visible = agents.slice(0, 5);
       const pills = visible
         .map((a) => {
@@ -698,6 +788,9 @@ async function renderRoute() {
       if (gen !== routeGeneration) return;
       const fn = mod.renderReview || mod.default;
       await fn(viewRoot, ctx);
+    } else if (route.name === 'customize') {
+      if (gen !== routeGeneration) return;
+      await renderCustomize(viewRoot, ctx);
     } else if (route.name === 'project') {
       const mod = await import('./views/project.js');
       if (gen !== routeGeneration) return;
@@ -746,13 +839,37 @@ export function openQuickCaptureModal(preselectDomain = null) {
   if (authGateOpen) return;
   closeActiveModal();
 
-  const initialDomain = VALID_PROJECT_DOMAINS.has(preselectDomain)
+  const spaces = getSpaces();
+  const hasSpace = (id) => Boolean(id && spaces.some((s) => s.id === id));
+  const initialDomain = hasSpace(preselectDomain)
     ? preselectDomain
-    : VALID_PROJECT_DOMAINS.has(activeDomain)
+    : activeDomain !== 'all' && hasSpace(activeDomain)
       ? activeDomain
-      : 'life';
+      : hasSpace('life')
+        ? 'life'
+        : spaces[0]?.id || 'life';
 
   let selectedDomain = initialDomain;
+
+  const spacePillsHtml = spaces
+    .map((s) => {
+      const color = safeSpaceColor(s.color);
+      const iconHtml = s.icon
+        ? `<span class="space-icon" aria-hidden="true">${escapeHtml(s.icon)}</span>`
+        : '';
+      return `
+        <button
+          type="button"
+          class="domain-pill${selectedDomain === s.id ? ' active' : ''}"
+          data-qc-domain="${escapeHtml(s.id)}"
+        >
+          <span class="space-dot" style="background:${escapeHtml(color)};"></span>
+          ${iconHtml}
+          <span>${escapeHtml(s.name)}</span>
+        </button>
+      `;
+    })
+    .join('');
 
   const backdrop = document.createElement('div');
   backdrop.className = 'modal-backdrop';
@@ -786,10 +903,8 @@ export function openQuickCaptureModal(preselectDomain = null) {
 
           <div class="field">
             <span class="field-label">Space</span>
-            <div class="domain-switcher" id="qc-domain-pills" role="group" aria-label="Inbox domain">
-              <button type="button" class="domain-pill domain-life${selectedDomain === 'life' ? ' active' : ''}" data-qc-domain="life">Life</button>
-              <button type="button" class="domain-pill domain-academic${selectedDomain === 'academic' ? ' active' : ''}" data-qc-domain="academic">Uni</button>
-              <button type="button" class="domain-pill domain-dev${selectedDomain === 'dev' ? ' active' : ''}" data-qc-domain="dev">Dev</button>
+            <div class="domain-switcher" id="qc-domain-pills" role="group" aria-label="Inbox space">
+              ${spacePillsHtml}
             </div>
           </div>
 
@@ -1018,7 +1133,11 @@ export async function openNewProjectModal(preselectTemplateId = null) {
   if (authGateOpen) return;
   closeActiveModal();
 
-  if (store.state.templates.length === 0 || store.state.modules.length === 0) {
+  if (
+    store.state.templates.length === 0 ||
+    store.state.modules.length === 0 ||
+    store.state.spaces.length === 0
+  ) {
     try {
       await store.refresh();
     } catch {
@@ -1041,14 +1160,21 @@ export async function openNewProjectModal(preselectTemplateId = null) {
     preselectTemplateId ||
     (activeDomain === 'academic' ? 'research' : activeDomain === 'life' ? 'life_area' : 'dev');
 
+  const spaces = getSpaces();
+  const hasSpace = (id) => Boolean(id && spaces.some((s) => s.id === id));
   const modules = store.state.modules;
   const initialTemplate =
     templates.find((t) => t.id === defaultTemplateId) || templates[0];
+  const inferredInitial = inferDomainFromTemplate(initialTemplate?.id);
   const initialDomain = preselectTemplateId
-    ? inferDomainFromTemplate(initialTemplate?.id)
-    : VALID_PROJECT_DOMAINS.has(activeDomain)
+    ? hasSpace(inferredInitial)
+      ? inferredInitial
+      : spaces[0]?.id || inferredInitial
+    : activeDomain !== 'all' && hasSpace(activeDomain)
       ? activeDomain
-      : inferDomainFromTemplate(initialTemplate?.id);
+      : hasSpace(inferredInitial)
+        ? inferredInitial
+        : spaces[0]?.id || inferredInitial;
 
   const backdrop = document.createElement('div');
   backdrop.className = 'modal-backdrop';
@@ -1139,11 +1265,16 @@ export async function openNewProjectModal(preselectTemplateId = null) {
               </select>
             </label>
             <label class="field">
-              <span class="field-label">Life Domain</span>
+              <span class="field-label">Space</span>
               <select class="select" id="np-domain" name="domain">
-                <option value="dev"${initialDomain === 'dev' ? ' selected' : ''}>Dev (Software / Engineering)</option>
-                <option value="academic"${initialDomain === 'academic' ? ' selected' : ''}>Uni (Academic / Thesis / Research)</option>
-                <option value="life"${initialDomain === 'life' ? ' selected' : ''}>Life (Personal / Habits / Goals)</option>
+                ${spaces
+                  .map(
+                    (s) =>
+                      `<option value="${escapeHtml(s.id)}"${s.id === initialDomain ? ' selected' : ''}>${
+                        s.icon ? `${escapeHtml(s.icon)} ` : ''
+                      }${escapeHtml(s.name)}</option>`
+                  )
+                  .join('')}
               </select>
             </label>
           </div>
@@ -1213,7 +1344,10 @@ export async function openNewProjectModal(preselectTemplateId = null) {
     const tpl = templates.find((t) => t.id === tplSelect.value);
     if (!tpl) return;
     if (domainSelect) {
-      domainSelect.value = inferDomainFromTemplate(tpl.id);
+      const inferred = inferDomainFromTemplate(tpl.id);
+      if (hasSpace(inferred)) {
+        domainSelect.value = inferred;
+      }
     }
     selectedModules.clear();
     (tpl.default_modules || []).forEach((m) => selectedModules.add(m));

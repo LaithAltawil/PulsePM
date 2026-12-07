@@ -1,12 +1,13 @@
 import { escapeHtml, formatRelative, formatDate } from '../core/store.js';
 import { openTaskDrawer } from '../core/drawer.js';
 
-const VALID_DOMAINS = new Set(['dev', 'academic', 'life']);
-const DOMAIN_LABELS = {
-  dev: 'Dev',
-  academic: 'Academic',
-  life: 'Life',
-};
+const DEFAULT_TODAY_WIDGETS = ['kpis', 'focus', 'habits', 'inbox', 'queue'];
+
+const DEFAULT_SPACES = [
+  { id: 'dev', name: 'Engineering', icon: '⌘', color: '#6366f1' },
+  { id: 'academic', name: 'Academic', icon: '◎', color: '#0ea5e9' },
+  { id: 'life', name: 'Life', icon: '✦', color: '#10b981' },
+];
 
 const PRIORITY_SET = new Set(['urgent', 'high', 'medium', 'low']);
 
@@ -24,69 +25,139 @@ function injectTodayFallbackStyles() {
   const style = document.createElement('style');
   style.id = 'pms-today-fallback-styles';
   style.textContent = `
-    :where(.today-page) { display: flex; flex-direction: column; gap: 20px; max-width: 1120px; margin: 0 auto; }
-    :where(.today-header) { display: flex; align-items: flex-end; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
-    :where(.today-greeting) { margin: 0; font-size: 1.5rem; font-weight: 700; letter-spacing: -0.02em; line-height: 1.2; }
-    :where(.today-subtitle) { margin: 4px 0 0; font-size: 0.88rem; color: var(--text-muted); }
-    :where(.today-grid) { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 18px; align-items: start; }
-    :where(.today-col) { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
-    :where(.section-head) { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }
-    :where(.section-title) { margin: 0; font-size: 1rem; font-weight: 600; display: flex; align-items: center; gap: 8px; }
-    :where(.today-task-list) { display: flex; flex-direction: column; gap: 8px; }
-    :where(.today-task-row) { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border-radius: var(--radius-md); border: 1px solid var(--border); background: var(--bg-subtle); transition: border-color 0.14s, background 0.14s; }
+    :where(.today-page) { display: flex; flex-direction: column; gap: 24px; max-width: 960px; margin: 0 auto; }
+    :where(.today-header) { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+    :where(.today-greeting) { margin: 0; font-size: 1.45rem; font-weight: 600; letter-spacing: -0.02em; line-height: 1.25; }
+    :where(.today-subtitle) { margin: 4px 0 0; font-size: 0.875rem; color: var(--text-muted); }
+    :where(.today-header-actions) { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    :where(.today-customize-btn) { color: var(--text-muted); font-weight: 500; text-decoration: none; }
+    :where(.today-customize-btn:hover) { color: var(--text); }
+    :where(.today-widgets) { display: flex; flex-direction: column; gap: 20px; }
+    :where(.today-widget-card) { padding: 20px 22px; }
+    :where(.section-head) { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
+    :where(.section-title) { margin: 0; font-size: 0.96rem; font-weight: 600; letter-spacing: -0.01em; display: flex; align-items: center; gap: 8px; }
+    :where(.today-task-list) { display: flex; flex-direction: column; gap: 10px; }
+    :where(.today-task-row) { display: flex; align-items: flex-start; gap: 12px; padding: 12px 14px; border-radius: var(--radius-md); border: 1px solid var(--border); background: var(--bg-subtle); transition: border-color 0.14s, background 0.14s; }
     :where(.today-task-row:hover) { border-color: var(--border-strong); background: var(--surface-hover); }
-    :where(.today-task-row.task-row-overdue) { border-color: rgba(239, 68, 68, 0.42); background: linear-gradient(90deg, var(--danger-bg) 0%, var(--bg-subtle) 28%); }
-    :where(.today-check-btn) { width: 34px; height: 34px; min-width: 34px; border-radius: var(--radius-sm); border: 1.5px solid var(--border-strong); background: var(--surface); color: transparent; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; font-size: 15px; font-weight: 700; transition: border-color 0.14s, background 0.14s, color 0.14s; }
+    :where(.today-task-row.task-row-overdue) { border-color: rgba(239, 68, 68, 0.36); background: linear-gradient(90deg, var(--danger-bg) 0%, var(--bg-subtle) 28%); }
+    :where(.today-check-btn) { width: 32px; height: 32px; min-width: 32px; border-radius: var(--radius-sm); border: 1.5px solid var(--border-strong); background: var(--surface); color: transparent; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; font-size: 14px; font-weight: 600; transition: border-color 0.14s, background 0.14s, color 0.14s; }
     :where(.today-check-btn:hover) { border-color: var(--success); background: var(--success-bg); color: var(--success); }
     :where(.today-check-btn.checked) { border-color: var(--success); background: var(--success); color: #fff; }
-    :where(.today-star-btn) { width: 34px; height: 34px; min-width: 34px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: transparent; color: var(--text-faint); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; font-size: 16px; transition: color 0.14s, border-color 0.14s, background 0.14s; }
+    :where(.today-star-btn) { width: 32px; height: 32px; min-width: 32px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: transparent; color: var(--text-faint); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; font-size: 15px; transition: color 0.14s, border-color 0.14s, background 0.14s; }
     :where(.today-star-btn:hover) { color: var(--warning); border-color: rgba(245, 158, 11, 0.4); background: var(--warning-bg); }
     :where(.today-star-btn.active) { color: var(--warning); border-color: rgba(245, 158, 11, 0.45); background: var(--warning-bg); }
-    :where(.today-task-main) { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px; }
-    :where(.today-task-title-btn) { background: none; border: none; padding: 0; margin: 0; color: var(--text); font: inherit; font-weight: 600; font-size: 0.94rem; text-align: left; cursor: pointer; line-height: 1.35; word-break: break-word; }
+    :where(.today-task-main) { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+    :where(.today-task-title-btn) { background: none; border: none; padding: 0; margin: 0; color: var(--text); font: inherit; font-weight: 500; font-size: 0.94rem; text-align: left; cursor: pointer; line-height: 1.4; word-break: break-word; }
     :where(.today-task-title-btn:hover) { color: var(--accent-hover); text-decoration: underline; text-underline-offset: 2px; }
     :where(.today-task-meta) { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 12px; color: var(--text-muted); }
-    :where(.domain-pill) { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; text-decoration: none; border: 1px solid var(--border); background: var(--neutral-bg); color: var(--text-muted); transition: filter 0.12s, border-color 0.12s; }
-    :where(.domain-pill:hover) { filter: brightness(1.1); border-color: var(--border-strong); }
-    :where(.domain-dev) { background: rgba(99, 102, 241, 0.15); color: #818cf8; border-color: rgba(99, 102, 241, 0.32); }
-    :where(.domain-academic) { background: rgba(56, 189, 248, 0.14); color: #38bdf8; border-color: rgba(56, 189, 248, 0.3); }
-    :where(.domain-life) { background: rgba(34, 197, 94, 0.14); color: #4ade80; border-color: rgba(34, 197, 94, 0.3); }
-    [data-theme="light"] :where(.domain-dev) { color: #4f46e5; }
-    [data-theme="light"] :where(.domain-academic) { color: #0284c7; }
-    [data-theme="light"] :where(.domain-life) { color: #16a34a; }
-    :where(.habits-grid) { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
-    :where(.habit-checkin-card) { display: flex; align-items: center; gap: 10px; padding: 11px 12px; border-radius: var(--radius-md); border: 1px solid var(--border); background: var(--bg-subtle); cursor: pointer; text-align: left; width: 100%; font-family: inherit; color: var(--text); transition: border-color 0.14s, background 0.14s, transform 0.08s; }
+    :where(.domain-pill), :where(.space-pill) { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 500; text-decoration: none; border: 1px solid var(--border); background: var(--neutral-bg); color: var(--text-muted); transition: filter 0.12s, border-color 0.12s; }
+    :where(.domain-pill:hover), :where(.space-pill:hover) { filter: brightness(1.08); border-color: var(--border-strong); color: var(--text); }
+    :where(.space-dot) { display: inline-block; width: 7px; height: 7px; border-radius: 999px; flex-shrink: 0; background: var(--text-faint); }
+    :where(.space-icon) { font-size: 11px; line-height: 1; opacity: 0.9; }
+    :where(.recurrence-badge) { display: inline-flex; align-items: center; gap: 3px; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 500; color: var(--text-muted); border: 1px solid var(--border); background: transparent; white-space: nowrap; }
+    :where(.row-actions) { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; flex-shrink: 0; transition: opacity 0.15s ease; }
+    @media (hover: hover) and (pointer: fine) {
+      :where(.today-task-row .row-actions),
+      :where(.inbox-row .row-actions) { opacity: 0; }
+      :where(.today-task-row:hover .row-actions),
+      :where(.today-task-row:focus-within .row-actions),
+      :where(.inbox-row:hover .row-actions),
+      :where(.inbox-row:focus-within .row-actions) { opacity: 1; }
+    }
+    @media (hover: none), (pointer: coarse), (max-width: 768px) {
+      :where(.row-actions) { opacity: 1; }
+    }
+    :where(.habits-grid) { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
+    :where(.habit-checkin-card) { display: flex; align-items: center; gap: 10px; padding: 12px 13px; border-radius: var(--radius-md); border: 1px solid var(--border); background: var(--bg-subtle); cursor: pointer; text-align: left; width: 100%; font-family: inherit; color: var(--text); transition: border-color 0.14s, background 0.14s, transform 0.08s; }
     :where(.habit-checkin-card:hover) { border-color: var(--border-strong); background: var(--surface-hover); }
     :where(.habit-checkin-card.checked) { border-color: rgba(34, 197, 94, 0.45); background: linear-gradient(135deg, var(--success-bg) 0%, var(--bg-subtle) 65%); }
     :where(.habit-check-indicator) { width: 28px; height: 28px; min-width: 28px; border-radius: 999px; border: 2px solid var(--border-strong); display: inline-flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 700; color: transparent; background: var(--surface); transition: all 0.14s; }
     :where(.habit-checkin-card.checked .habit-check-indicator) { border-color: var(--success); background: var(--success); color: #fff; }
-    :where(.habit-info) { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
-    :where(.habit-title) { font-size: 13.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    :where(.habit-info) { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+    :where(.habit-title) { font-size: 13.5px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     :where(.habit-sub) { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 11.5px; color: var(--text-muted); }
-    :where(.streak-badge) { display: inline-flex; align-items: center; gap: 3px; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 700; background: var(--warning-bg); color: var(--warning); border: 1px solid rgba(245, 158, 11, 0.28); }
-    :where(.inbox-capture-bar) { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+    :where(.streak-badge) { display: inline-flex; align-items: center; gap: 3px; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 600; background: var(--warning-bg); color: var(--warning); border: 1px solid rgba(245, 158, 11, 0.28); }
+    :where(.inbox-capture-bar) { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
     :where(.inbox-capture-bar .input) { flex: 1 1 200px; min-height: 38px; }
-    :where(.inbox-capture-bar .select) { width: auto; min-width: 112px; min-height: 38px; }
-    :where(.inbox-list) { display: flex; flex-direction: column; gap: 8px; }
-    :where(.inbox-row) { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: var(--radius-md); border: 1px solid var(--border); background: var(--bg-subtle); }
-    :where(.inbox-row-main) { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+    :where(.inbox-capture-bar .select) { width: auto; min-width: 124px; min-height: 38px; }
+    :where(.inbox-list) { display: flex; flex-direction: column; gap: 10px; }
+    :where(.inbox-row) { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-radius: var(--radius-md); border: 1px solid var(--border); background: var(--bg-subtle); transition: border-color 0.14s, background 0.14s; }
+    :where(.inbox-row:hover) { border-color: var(--border-strong); background: var(--surface-hover); }
+    :where(.inbox-row-main) { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
     :where(.inbox-row-actions) { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-    :where(.inbox-promote-box) { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 9px 10px; border-radius: var(--radius-sm); border: 1px solid var(--accent); background: var(--accent-subtle); }
+    :where(.inbox-promote-box) { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px 12px; border-radius: var(--radius-sm); border: 1px solid var(--accent); background: var(--accent-subtle); }
     :where(.inbox-promote-box .select) { flex: 1 1 170px; min-height: 34px; }
     :where(.kpi-card.kpi-danger) { border-color: rgba(239, 68, 68, 0.45); background: linear-gradient(180deg, var(--danger-bg) 0%, var(--surface) 100%); }
     :where(.kpi-card.kpi-danger .kpi-value) { color: var(--danger); }
-    @media (max-width: 900px) { :where(.today-grid) { grid-template-columns: 1fr; } }
     @media (max-width: 560px) {
       :where(.today-check-btn), :where(.today-star-btn) { width: 38px; height: 38px; min-width: 38px; }
       :where(.habits-grid) { grid-template-columns: 1fr; }
+      :where(.today-widget-card) { padding: 16px; }
     }
   `;
   document.head.appendChild(style);
 }
 
-function normalizeDomain(domain) {
+function sanitizeColor(color) {
+  const raw = String(color || '').trim();
+  if (!raw) return '';
+  if (/^#[0-9a-fA-F]{3,8}$/.test(raw)) return raw;
+  if (/^(rgb|rgba|hsl|hsla)\(\s*[0-9.,%\s+-]+\)$/i.test(raw)) return raw;
+  if (/^[a-zA-Z]{2,24}$/.test(raw)) return raw;
+  return '';
+}
+
+function getSpaces(store) {
+  const list = store?.state?.spaces;
+  if (Array.isArray(list) && list.length > 0) {
+    return list;
+  }
+  return DEFAULT_SPACES;
+}
+
+function normalizeDomain(domain, fallback = 'dev') {
   const d = String(domain || '').trim().toLowerCase();
-  return VALID_DOMAINS.has(d) ? d : 'dev';
+  return d || fallback;
+}
+
+function resolveSpace(domainOrId, store, fallback = 'dev') {
+  const key = normalizeDomain(domainOrId, fallback);
+  const spaces = getSpaces(store);
+  const match = spaces.find(
+    (s) => String(s?.id || '').trim().toLowerCase() === key
+  );
+  if (match) {
+    return {
+      id: match.id,
+      name: match.name || match.id,
+      icon: match.icon || '',
+      color: sanitizeColor(match.color),
+    };
+  }
+  return {
+    id: key,
+    name: key,
+    icon: '',
+    color: '',
+  };
+}
+
+function getOrderedTodayWidgets(store) {
+  const configured = store?.state?.preferences?.today_widgets;
+  if (!Array.isArray(configured) || configured.length === 0) {
+    return [...DEFAULT_TODAY_WIDGETS];
+  }
+  const validIds = new Set(DEFAULT_TODAY_WIDGETS);
+  const seen = new Set();
+  const ordered = [];
+  for (const item of configured) {
+    const id = typeof item === 'string' ? item : item?.id;
+    const enabled = typeof item === 'string' ? true : item?.enabled !== false;
+    if (!id || !validIds.has(id) || !enabled || seen.has(id)) continue;
+    seen.add(id);
+    ordered.push(id);
+  }
+  return ordered;
 }
 
 function normalizePriority(priority) {
@@ -135,23 +206,43 @@ function computeHabitStreak(checkins, todayStr) {
   return streak;
 }
 
-function renderProjectPill(project, fallbackDomain = 'dev') {
+function renderSpaceBadge(domainOrId, store) {
+  const space = resolveSpace(domainOrId, store);
+  const dotHtml = space.color
+    ? `<span class="space-dot" style="background:${escapeHtml(space.color)};"></span>`
+    : '';
+  const iconHtml = space.icon
+    ? `<span class="space-icon" aria-hidden="true">${escapeHtml(space.icon)}</span>`
+    : '';
+  return `<span class="domain-pill space-pill">${dotHtml}${iconHtml}${escapeHtml(space.name)}</span>`;
+}
+
+function renderProjectPill(project, store, fallbackDomain = 'dev') {
   if (!project) return '';
-  const domain = normalizeDomain(project.domain || fallbackDomain);
+  const space = resolveSpace(project.domain || fallbackDomain, store);
   const slugOrId = project.slug || project.id;
+  const dotHtml = space.color
+    ? `<span class="space-dot" style="background:${escapeHtml(space.color)};"></span>`
+    : '';
   return `
     <a
       href="#/project/${encodeURIComponent(slugOrId)}"
-      class="domain-pill domain-${escapeHtml(domain)}"
+      class="domain-pill space-pill"
       data-project-link="${escapeHtml(slugOrId)}"
-      title="${escapeHtml(DOMAIN_LABELS[domain])} project"
+      title="${escapeHtml(space.name)} project"
     >
-      ${escapeHtml(project.name)}
+      ${dotHtml}${escapeHtml(project.name)}
     </a>
   `;
 }
 
-function renderTaskRow(task, projectsById, options = {}) {
+function renderRecurrenceBadge(recurrence) {
+  const rec = String(recurrence || '').trim();
+  if (!rec) return '';
+  return `<span class="recurrence-badge" title="Recurring task">&#8635; ${escapeHtml(rec.toLowerCase())}</span>`;
+}
+
+function renderTaskRow(task, projectsById, store, options = {}) {
   const { tagLabel = '', tagClass = '', isOverdue = false } = options;
   const project = projectsById.get(task.project_id) || null;
   const priority = normalizePriority(task.priority);
@@ -183,24 +274,27 @@ function renderTaskRow(task, projectsById, options = {}) {
         </button>
         <div class="today-task-meta">
           <span class="badge priority-${escapeHtml(priority)}">${escapeHtml(priority)}</span>
-          ${renderProjectPill(project)}
+          ${renderProjectPill(project, store)}
+          ${renderRecurrenceBadge(task.recurrence)}
           ${tagLabel ? `<span class="badge ${escapeHtml(tagClass)}">${escapeHtml(tagLabel)}</span>` : ''}
           ${task.due_date ? `<span>Due ${escapeHtml(formatDate(task.due_date))}</span>` : ''}
           ${task.story_points ? `<span class="points-pill">${escapeHtml(task.story_points)} pt</span>` : ''}
         </div>
       </div>
 
-      <button
-        type="button"
-        class="today-star-btn${isFocus ? ' active' : ''}"
-        data-action="toggle-task-focus"
-        data-task-id="${escapeHtml(task.id)}"
-        data-next-focus="${isFocus ? 'false' : 'true'}"
-        aria-label="${isFocus ? 'Remove from Daily Focus' : 'Pin to Daily Focus'}"
-        title="${isFocus ? 'Remove from Today Top 3' : 'Pin to Today Top 3'}"
-      >
-        ${isFocus ? '&#9733;' : '&#9734;'}
-      </button>
+      <div class="row-actions">
+        <button
+          type="button"
+          class="today-star-btn${isFocus ? ' active' : ''}"
+          data-action="toggle-task-focus"
+          data-task-id="${escapeHtml(task.id)}"
+          data-next-focus="${isFocus ? 'false' : 'true'}"
+          aria-label="${isFocus ? 'Remove from Daily Focus' : 'Pin to Daily Focus'}"
+          title="${isFocus ? 'Remove from Today Top 3' : 'Pin to Today Top 3'}"
+        >
+          ${isFocus ? '&#9733;' : '&#9734;'}
+        </button>
+      </div>
     </div>
   `;
 }
@@ -238,6 +332,12 @@ export async function renderToday(container, ctx = {}) {
     } catch {
       projects = [];
     }
+  }
+
+  const spaces = getSpaces(store);
+  if (!spaces.some((s) => s.id === uiState.inboxDomain)) {
+    const lifeSpace = spaces.find((s) => s.id === 'life');
+    uiState.inboxDomain = lifeSpace ? lifeSpace.id : spaces[0]?.id || 'life';
   }
 
   const projectsById = new Map(projects.map((p) => [p.id, p]));
@@ -300,7 +400,7 @@ export async function renderToday(container, ctx = {}) {
         <div class="today-task-list">
           ${focusTasks
             .map((t) =>
-              renderTaskRow(t, projectsById, {
+              renderTaskRow(t, projectsById, store, {
                 tagLabel: overdueTasks.some((o) => o.id === t.id)
                   ? 'Overdue'
                   : dueTodayTasks.some((d) => d.id === t.id)
@@ -329,7 +429,10 @@ export async function renderToday(container, ctx = {}) {
               const checkins = Array.isArray(item?.data?.checkins) ? item.data.checkins : [];
               const isChecked = checkins.includes(todayDate);
               const streak = computeHabitStreak(checkins, todayDate);
-              const domain = normalizeDomain(h.project_domain);
+              const space = resolveSpace(h.project_domain, store);
+              const dotHtml = space.color
+                ? `<span class="space-dot" style="background:${escapeHtml(space.color)};"></span>`
+                : '';
               return `
                 <button
                   type="button"
@@ -343,7 +446,7 @@ export async function renderToday(container, ctx = {}) {
                     <span class="habit-title">${escapeHtml(item.title)}</span>
                     <span class="habit-sub">
                       <span class="streak-badge">&#128293; ${streak}d</span>
-                      <span class="domain-pill domain-${escapeHtml(domain)}">${escapeHtml(h.project_name)}</span>
+                      <span class="domain-pill space-pill" title="${escapeHtml(space.name)}">${dotHtml}${escapeHtml(h.project_name)}</span>
                     </span>
                   </span>
                 </button>
@@ -352,6 +455,15 @@ export async function renderToday(container, ctx = {}) {
             .join('')}
         </div>
       `;
+
+  const inboxSpaceOptionsHtml = spaces
+    .map(
+      (s) =>
+        `<option value="${escapeHtml(s.id)}"${uiState.inboxDomain === s.id ? ' selected' : ''}>${
+          s.icon ? `${escapeHtml(s.icon)} ` : ''
+        }${escapeHtml(s.name || s.id)}</option>`
+    )
+    .join('');
 
   const inboxHtml =
     inbox.length === 0
@@ -376,23 +488,21 @@ export async function renderToday(container, ctx = {}) {
                 activeProjects.length === 0
                   ? '<option value="">No active projects</option>'
                   : activeProjects
-                      .map(
-                        (p) =>
-                          `<option value="${escapeHtml(p.id)}"${
-                            defaultProj && p.id === defaultProj.id ? ' selected' : ''
-                          }>${escapeHtml(p.name)} (${escapeHtml(DOMAIN_LABELS[normalizeDomain(p.domain)])})</option>`
-                      )
+                      .map((p) => {
+                        const pSpace = resolveSpace(p.domain, store);
+                        return `<option value="${escapeHtml(p.id)}"${
+                          defaultProj && p.id === defaultProj.id ? ' selected' : ''
+                        }>${escapeHtml(p.name)} (${escapeHtml(pSpace.name)})</option>`;
+                      })
                       .join('');
 
               return `
                 <div class="inbox-row" data-inbox-id="${escapeHtml(item.id)}">
                   <div class="inbox-row-main">
                     <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:4px;">
-                      <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap;">
-                        <span class="domain-pill domain-${escapeHtml(domain)}">${escapeHtml(
-                          DOMAIN_LABELS[domain]
-                        )}</span>
-                        <strong style="font-size:0.93rem;word-break:break-word;">${escapeHtml(item.title)}</strong>
+                      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                        ${renderSpaceBadge(domain, store)}
+                        <strong style="font-size:0.93rem;font-weight:500;word-break:break-word;">${escapeHtml(item.title)}</strong>
                       </div>
                       ${
                         item.notes
@@ -405,7 +515,7 @@ export async function renderToday(container, ctx = {}) {
                         formatRelative(item.created_at)
                       )}</div>
                     </div>
-                    <div class="inbox-row-actions">
+                    <div class="inbox-row-actions row-actions">
                       <button
                         type="button"
                         class="btn btn-secondary btn-sm"
@@ -442,7 +552,7 @@ export async function renderToday(container, ctx = {}) {
                           <select class="select" name="project_id" aria-label="Target project" required>
                             ${projectOptionsHtml}
                           </select>
-                          <label style="display:inline-flex;align-items:center;gap:5px;font-size:12.5px;font-weight:600;cursor:pointer;">
+                          <label style="display:inline-flex;align-items:center;gap:5px;font-size:12.5px;font-weight:500;cursor:pointer;">
                             <input type="checkbox" name="is_focus" ${uiState.promoteIsFocus ? 'checked' : ''} />
                             <span>&#9733; Focus</span>
                           </label>
@@ -469,27 +579,12 @@ export async function renderToday(container, ctx = {}) {
       `
       : `
         <div class="today-task-list">
-          ${taskQueueEntries.map((entry) => renderTaskRow(entry.task, projectsById, entry)).join('')}
+          ${taskQueueEntries.map((entry) => renderTaskRow(entry.task, projectsById, store, entry)).join('')}
         </div>
       `;
 
-  container.innerHTML = `
-    <div class="today-page">
-      <header class="today-header">
-        <div>
-          <h1 class="today-greeting">${escapeHtml(greetingHeading)}</h1>
-          <p class="today-subtitle">Daily command center across software engineering, research, and life.</p>
-        </div>
-        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-          ${
-            typeof openQuickCaptureModal === 'function'
-              ? '<button type="button" class="btn btn-secondary btn-sm" data-action="open-quick-capture">+ Quick Capture</button>'
-              : ''
-          }
-          <a href="#/review" class="btn btn-ghost btn-sm" data-nav-review>Weekly Review &rarr;</a>
-        </div>
-      </header>
-
+  const widgetRenderers = {
+    kpis: () => `
       <section class="kpi-strip" aria-label="Daily Summary">
         <div class="kpi-card">
           <div class="kpi-label">Daily Focus</div>
@@ -512,60 +607,91 @@ export async function renderToday(container, ctx = {}) {
           <div class="kpi-sub">${inbox.length === 0 ? 'Inbox zero' : 'Ready to promote or archive'}</div>
         </div>
       </section>
-
-      <div class="today-grid">
-        <div class="today-col">
-          <section class="card" aria-label="Top 3 Daily Focus">
-            <div class="section-head">
-              <h2 class="section-title">&#9733; Top 3 Daily Focus (MITs)</h2>
-              <span class="badge">${focusTasks.length} / 3</span>
-            </div>
-            ${focusHtml}
-          </section>
-
-          <section class="card" aria-label="Due Today, Overdue and Active Sprint Tasks">
-            <div class="section-head">
-              <h2 class="section-title">Due Today, Overdue &amp; Sprint Queue</h2>
-              <span class="badge">${taskQueueEntries.length}</span>
-            </div>
-            ${queueHtml}
-          </section>
+    `,
+    focus: () => `
+      <section class="card today-widget-card" aria-label="Top 3 Daily Focus">
+        <div class="section-head">
+          <h2 class="section-title">&#9733; Top 3 Daily Focus (MITs)</h2>
+          <span class="badge">${focusTasks.length} / 3</span>
         </div>
-
-        <div class="today-col">
-          <section class="card" aria-label="Today's Habits Check-In">
-            <div class="section-head">
-              <h2 class="section-title">Today's Habits Check-In</h2>
-              <span class="badge badge-working">${checkedHabitsCount} / ${habits.length}</span>
-            </div>
-            ${habitsHtml}
-          </section>
-
-          <section class="card" aria-label="Quick-Capture Brain-Dump Inbox">
-            <div class="section-head">
-              <h2 class="section-title">Quick-Capture Inbox</h2>
-              <span class="badge">${inbox.length} open</span>
-            </div>
-            <form class="inbox-capture-bar" id="today-inbox-form">
-              <input
-                type="text"
-                class="input"
-                id="today-inbox-input"
-                placeholder="Capture a thought, errand, or idea..."
-                value="${escapeHtml(uiState.inboxTitle)}"
-                autocomplete="off"
-              />
-              <select class="select" id="today-inbox-domain" aria-label="Inbox domain">
-                <option value="life"${uiState.inboxDomain === 'life' ? ' selected' : ''}>Life</option>
-                <option value="academic"${uiState.inboxDomain === 'academic' ? ' selected' : ''}>Academic</option>
-                <option value="dev"${uiState.inboxDomain === 'dev' ? ' selected' : ''}>Dev</option>
-              </select>
-              <button type="submit" class="btn btn-primary btn-sm">Add</button>
-            </form>
-            ${inboxHtml}
-          </section>
+        ${focusHtml}
+      </section>
+    `,
+    habits: () => `
+      <section class="card today-widget-card" aria-label="Today's Habits Check-In">
+        <div class="section-head">
+          <h2 class="section-title">Today's Habits Check-In</h2>
+          <span class="badge badge-working">${checkedHabitsCount} / ${habits.length}</span>
         </div>
-      </div>
+        ${habitsHtml}
+      </section>
+    `,
+    inbox: () => `
+      <section class="card today-widget-card" aria-label="Quick-Capture Brain-Dump Inbox">
+        <div class="section-head">
+          <h2 class="section-title">Quick-Capture Inbox</h2>
+          <span class="badge">${inbox.length} open</span>
+        </div>
+        <form class="inbox-capture-bar" id="today-inbox-form">
+          <input
+            type="text"
+            class="input"
+            id="today-inbox-input"
+            placeholder="Capture a thought, errand, or idea..."
+            value="${escapeHtml(uiState.inboxTitle)}"
+            autocomplete="off"
+          />
+          <select class="select" id="today-inbox-domain" aria-label="Inbox space">
+            ${inboxSpaceOptionsHtml}
+          </select>
+          <button type="submit" class="btn btn-primary btn-sm">Add</button>
+        </form>
+        ${inboxHtml}
+      </section>
+    `,
+    queue: () => `
+      <section class="card today-widget-card" aria-label="Due Today, Overdue and Active Sprint Tasks">
+        <div class="section-head">
+          <h2 class="section-title">Due Today, Overdue &amp; Sprint Queue</h2>
+          <span class="badge">${taskQueueEntries.length}</span>
+        </div>
+        ${queueHtml}
+      </section>
+    `,
+  };
+
+  const orderedWidgetIds = getOrderedTodayWidgets(store);
+  const widgetsHtml =
+    orderedWidgetIds.length > 0
+      ? `<div class="today-widgets">${orderedWidgetIds
+          .map((id) => (typeof widgetRenderers[id] === 'function' ? widgetRenderers[id]() : ''))
+          .join('')}</div>`
+      : `
+        <div class="card today-widget-card empty-state">
+          <p style="margin:0 0 10px;">All Today widgets are currently hidden.</p>
+          <a href="#/customize" class="btn btn-ghost btn-sm" data-nav-customize>Customize Today View</a>
+        </div>
+      `;
+
+  container.innerHTML = `
+    <div class="today-page">
+      <header class="today-header">
+        <div>
+          <h1 class="today-greeting">${escapeHtml(greetingHeading)}</h1>
+          <p class="today-subtitle">Calm daily command center across your spaces.</p>
+        </div>
+        <div class="today-header-actions">
+          ${
+            typeof openQuickCaptureModal === 'function'
+              ? '<button type="button" class="btn btn-secondary btn-sm" data-action="open-quick-capture">+ Quick Capture</button>'
+              : ''
+          }
+          <a href="#/review" class="btn btn-ghost btn-sm" data-nav-review>Weekly Review &rarr;</a>
+          <a href="#/customize" class="btn btn-ghost btn-sm today-customize-btn" data-nav-customize>Customize</a>
+        </div>
+      </header>
+
+      ${widgetsHtml}
     </div>
   `;
 
@@ -579,6 +705,15 @@ export async function renderToday(container, ctx = {}) {
       e.preventDefault();
       navigate('#/review');
     }
+  });
+
+  container.querySelectorAll('[data-nav-customize]').forEach((el) => {
+    el.addEventListener('click', (e) => {
+      if (typeof navigate === 'function') {
+        e.preventDefault();
+        navigate('/customize');
+      }
+    });
   });
 
   // Project link pills

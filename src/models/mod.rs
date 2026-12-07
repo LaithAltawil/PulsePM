@@ -151,6 +151,18 @@ pub struct ModuleFieldDef {
     pub options: Vec<String>,
 }
 
+pub fn default_renderer() -> String {
+    "table".to_string()
+}
+
+pub fn is_valid_renderer(r: &str) -> bool {
+    matches!(r, "builtin" | "table" | "cards" | "board" | "checklist")
+}
+
+pub fn is_valid_recurrence(r: &str) -> bool {
+    matches!(r, "daily" | "weekdays" | "weekly" | "monthly")
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ModuleDefinition {
     pub id: String,
@@ -158,9 +170,55 @@ pub struct ModuleDefinition {
     pub category: String,
     pub description: String,
     pub storage: String,
+    #[serde(default = "default_renderer")]
+    pub renderer: String,
     pub statuses: Vec<String>,
     #[serde(default)]
     pub fields: Vec<ModuleFieldDef>,
+    #[serde(default)]
+    pub is_builtin: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpsertModuleInput {
+    pub id: Option<String>,
+    pub name: String,
+    #[serde(default = "default_custom_category")]
+    pub category: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default = "default_renderer")]
+    pub renderer: String,
+    #[serde(default)]
+    pub statuses: Vec<String>,
+    #[serde(default)]
+    pub fields: Vec<ModuleFieldDef>,
+}
+
+fn default_custom_category() -> String {
+    "custom".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Space {
+    pub id: String,
+    pub name: String,
+    pub icon: String,
+    pub color: String,
+    pub position: i32,
+    #[serde(default)]
+    pub created_at: String,
+    #[serde(default)]
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpsertSpaceInput {
+    pub id: Option<String>,
+    pub name: String,
+    pub icon: Option<String>,
+    pub color: Option<String>,
+    pub position: Option<i32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -184,7 +242,12 @@ pub fn infer_domain_from_template(template_id: &str) -> &'static str {
 }
 
 pub fn is_valid_domain(domain: &str) -> bool {
-    matches!(domain, "dev" | "academic" | "life")
+    !domain.is_empty()
+        && domain.len() <= 32
+        && domain != "all"
+        && domain
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -270,6 +333,8 @@ pub struct Task {
     pub checklist: Vec<ChecklistItem>,
     #[serde(default)]
     pub is_focus: bool,
+    #[serde(default)]
+    pub recurrence: Option<String>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -297,6 +362,8 @@ pub struct CreateTaskInput {
     pub checklist: Option<Vec<ChecklistItem>>,
     #[serde(default)]
     pub is_focus: Option<bool>,
+    #[serde(default)]
+    pub recurrence: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -316,6 +383,7 @@ pub struct UpdateTaskInput {
     pub blocked_reason: Option<Option<String>>,
     pub checklist: Option<Vec<ChecklistItem>>,
     pub is_focus: Option<bool>,
+    pub recurrence: Option<Option<String>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -687,4 +755,74 @@ pub struct CurrentWeeklyReviewResponse {
     pub review: Option<WeeklyReview>,
     pub digest: WeeklyDigestStats,
     pub history: Vec<WeeklyReview>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WidgetConfig {
+    pub id: String,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UserPreferences {
+    pub theme: String,
+    pub accent: String,
+    pub density: String,
+    pub default_view: String,
+    pub today_widgets: Vec<WidgetConfig>,
+    pub home_widgets: Vec<WidgetConfig>,
+}
+
+impl Default for UserPreferences {
+    fn default() -> Self {
+        Self {
+            theme: "minimal-dark".to_string(),
+            accent: "#6366f1".to_string(),
+            density: "comfortable".to_string(),
+            default_view: "today".to_string(),
+            today_widgets: vec![
+                WidgetConfig { id: "kpis".into(), enabled: true },
+                WidgetConfig { id: "focus".into(), enabled: true },
+                WidgetConfig { id: "habits".into(), enabled: true },
+                WidgetConfig { id: "inbox".into(), enabled: true },
+                WidgetConfig { id: "queue".into(), enabled: true },
+            ],
+            home_widgets: vec![
+                WidgetConfig { id: "kpis".into(), enabled: true },
+                WidgetConfig { id: "agents".into(), enabled: true },
+                WidgetConfig { id: "attention".into(), enabled: true },
+                WidgetConfig { id: "projects".into(), enabled: true },
+            ],
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PluginManifest {
+    pub id: String,
+    pub name: String,
+    #[serde(default = "default_plugin_version")]
+    pub version: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub entry: Option<String>,
+    #[serde(default)]
+    pub css: Option<String>,
+    #[serde(default)]
+    pub module_id: Option<String>,
+}
+
+fn default_plugin_version() -> String {
+    "0.1.0".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SetupPack {
+    pub version: u32,
+    pub exported_at: String,
+    pub spaces: Vec<Space>,
+    pub modules: Vec<ModuleDefinition>,
+    pub templates: Vec<ProjectTemplate>,
+    pub preferences: UserPreferences,
 }

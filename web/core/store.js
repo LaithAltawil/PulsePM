@@ -1,22 +1,46 @@
 import { api } from './api.js';
 
 const THEME_STORAGE_KEY = 'pms_theme';
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{3,8}$/;
+const DEFAULT_PREFERENCES = {
+  theme: 'minimal-dark',
+  accent: '#6366f1',
+  density: 'comfortable',
+  default_view: 'today',
+  today_widgets: [
+    { id: 'kpis', enabled: true },
+    { id: 'focus', enabled: true },
+    { id: 'habits', enabled: true },
+    { id: 'inbox', enabled: true },
+    { id: 'queue', enabled: true },
+  ],
+  home_widgets: [
+    { id: 'kpis', enabled: true },
+    { id: 'agents', enabled: true },
+    { id: 'attention', enabled: true },
+    { id: 'projects', enabled: true },
+  ],
+};
+
+function isLightTheme(theme) {
+  return theme === 'light' || theme === 'paper-light' || (typeof theme === 'string' && theme.endsWith('-light'));
+}
 
 function getInitialTheme() {
   try {
     const saved = localStorage.getItem(THEME_STORAGE_KEY);
-    if (saved === 'light' || saved === 'dark') return saved;
+    if (saved && /^[a-z0-9_-]{1,48}$/i.test(saved)) return saved;
   } catch {
     // ignore storage access issues
   }
-  return 'dark';
+  return 'minimal-dark';
 }
 
 function applyTheme(theme) {
-  document.documentElement.setAttribute('data-theme', theme);
+  document.documentElement.dataset.theme = theme;
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) {
-    meta.setAttribute('content', theme === 'light' ? '#f8fafc' : '#0d1017');
+    meta.setAttribute('content', isLightTheme(theme) ? '#f8fafc' : '#0d1017');
   }
 }
 
@@ -35,8 +59,12 @@ export const store = {
     dashboard: null,
     modules: [],
     templates: [],
+    spaces: [],
+    preferences: null,
+    plugins: [],
     sseConnected: false,
     theme: initialTheme,
+    activeDomain: 'all',
   },
 
   subscribe(fn) {
@@ -57,22 +85,97 @@ export const store = {
     }
   },
 
+  applyPreferences(prefs) {
+    if (!prefs || typeof prefs !== 'object') return;
+    const theme =
+      typeof prefs.theme === 'string' && prefs.theme.trim()
+        ? prefs.theme.trim()
+        : 'minimal-dark';
+    const density =
+      typeof prefs.density === 'string' && prefs.density.trim()
+        ? prefs.density.trim()
+        : 'comfortable';
+
+    document.documentElement.dataset.theme = theme;
+    document.documentElement.dataset.density = density;
+    applyTheme(theme);
+
+    if (typeof prefs.accent === 'string' && HEX_COLOR_RE.test(prefs.accent.trim())) {
+      document.documentElement.style.setProperty('--accent', prefs.accent.trim());
+    } else {
+      document.documentElement.style.removeProperty('--accent');
+    }
+
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, theme);
+    } catch {
+      // ignore storage errors
+    }
+
+    this.state = {
+      ...this.state,
+      theme,
+      preferences: prefs,
+    };
+  },
+
+  loadPluginStyles(plugins) {
+    if (!Array.isArray(plugins) || typeof document === 'undefined') return;
+    const existingLinks = Array.from(
+      document.querySelectorAll('link[data-pms-plugin-css]')
+    );
+    for (const p of plugins) {
+      if (!p || !p.id || !p.css) continue;
+      const key = String(p.id);
+      const href = `/plugins/${encodeURIComponent(p.id)}/${encodeURIComponent(p.css)}`;
+      const existing = existingLinks.find(
+        (el) => el.getAttribute('data-pms-plugin-css') === key
+      );
+      if (existing) {
+        if (existing.getAttribute('href') !== href) {
+          existing.setAttribute('href', href);
+        }
+        continue;
+      }
+      const link = document.createElement('link');
+      link.rel = 'stylesheet';
+      link.setAttribute('data-pms-plugin-css', key);
+      link.href = href;
+      document.head.appendChild(link);
+    }
+  },
+
   async refresh() {
     if (refreshPromise) return refreshPromise;
 
     refreshPromise = (async () => {
       try {
-        const [dashboard, modules, templates] = await Promise.all([
+        const [dashboard, modules, templates, spaces, preferences, plugins] = await Promise.all([
           api.getDashboard(),
           api.listModules(),
           api.listTemplates(),
+          api.listSpaces().catch(() => null),
+          api.getSettings().catch(() => null),
+          api.listPlugins().catch(() => null),
         ]);
+        const nextSpaces = Array.isArray(spaces) ? spaces : this.state.spaces;
+        const nextPrefs =
+          preferences && typeof preferences === 'object' ? preferences : this.state.preferences;
+        const nextPlugins = Array.isArray(plugins) ? plugins : this.state.plugins;
+
         this.state = {
           ...this.state,
           dashboard: dashboard || null,
           modules: Array.isArray(modules) ? modules : [],
           templates: Array.isArray(templates) ? templates : [],
+          spaces: nextSpaces,
+          preferences: nextPrefs,
+          plugins: nextPlugins,
         };
+        if (nextPrefs) {
+          this.applyPreferences(nextPrefs);
+        }
+        this.loadPluginStyles(nextPlugins);
         this._notify({ type: 'refresh' });
         return this.state;
       } finally {
@@ -191,8 +294,11 @@ export const store = {
   },
 
   toggleTheme() {
-    const next = this.state.theme === 'dark' ? 'light' : 'dark';
-    this.state = { ...this.state, theme: next };
+    const next = isLightTheme(this.state.theme) ? 'minimal-dark' : 'paper-light';
+    const nextPrefs = this.state.preferences
+      ? { ...this.state.preferences, theme: next }
+      : { ...DEFAULT_PREFERENCES, theme: next };
+    this.state = { ...this.state, theme: next, preferences: nextPrefs };
     applyTheme(next);
     try {
       localStorage.setItem(THEME_STORAGE_KEY, next);
@@ -200,6 +306,7 @@ export const store = {
       // ignore storage errors
     }
     this._notify({ type: 'theme', theme: next });
+    api.saveSettings(nextPrefs).catch(() => {});
     return next;
   },
 };

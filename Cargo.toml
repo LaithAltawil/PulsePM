@@ -1,8 +1,8 @@
 [package]
 name = "pms"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
-description = "Lightweight local-first project management dashboard (PWA) and multi-agent MCP hub for dev & academic research"
+description = "Lightweight, endlessly modular local-first PWA Life Organizer, Agile Hub, and 15-tool Multi-Agent MCP server"
 
 [dependencies]
 anyhow = "1"

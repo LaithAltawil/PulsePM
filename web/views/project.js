@@ -1,11 +1,25 @@
 import { escapeHtml, formatRelative, formatDate } from '../core/store.js';
 
 const LIFECYCLES = ['active', 'sidelined', 'completed', 'archived'];
-const DOMAINS = [
-  { id: 'dev', label: 'Dev (Software & Engineering)', badge: 'Dev', cls: 'domain-dev' },
-  { id: 'academic', label: 'Uni / Thesis (Academic & Research)', badge: 'Uni', cls: 'domain-academic' },
-  { id: 'life', label: 'Life (Personal & Habits)', badge: 'Life', cls: 'domain-life' },
+const DEFAULT_SPACES = [
+  { id: 'dev', name: 'Engineering', icon: '⌘', color: '#6366f1' },
+  { id: 'academic', name: 'Academic', icon: '◎', color: '#0ea5e9' },
+  { id: 'life', name: 'Life', icon: '✦', color: '#10b981' },
 ];
+const BUILTIN_MODULES = new Set([
+  'logs',
+  'kanban',
+  'sprints',
+  'timeline',
+  'git_links',
+  'literature',
+  'experiments',
+  'chapters',
+  'advisor_notes',
+  'habits',
+  'goals',
+  'notes',
+]);
 const DEFAULT_CUSTOM_STATUSES = ['open', 'in_progress', 'done'];
 const activeTabByProject = new Map();
 
@@ -16,11 +30,26 @@ function inferDomainFromTemplate(templateId) {
   return 'dev';
 }
 
-function getDomainMeta(project) {
+function getSpacesList(store) {
+  const spaces = store?.state?.spaces;
+  return Array.isArray(spaces) && spaces.length ? spaces : DEFAULT_SPACES;
+}
+
+function sanitizeCssColor(color) {
+  const raw = String(color || '').trim();
+  if (/^#[0-9a-f]{3,8}$/i.test(raw)) return raw;
+  if (/^(rgb|hsl)a?\([0-9.,%\s]+\)$/i.test(raw)) return raw;
+  if (/^[a-z]{3,24}$/i.test(raw)) return raw;
+  return '#6366f1';
+}
+
+function resolveProjectSpace(project, spaces) {
   const raw = String(project?.domain || inferDomainFromTemplate(project?.template_id))
     .trim()
     .toLowerCase();
-  return DOMAINS.find((d) => d.id === raw) || DOMAINS[0];
+  const match = spaces.find((s) => String(s.id || '').trim().toLowerCase() === raw);
+  if (match) return match;
+  return spaces[0] || DEFAULT_SPACES[0];
 }
 
 function notify(store, message, type = 'info') {
@@ -32,7 +61,7 @@ function notify(store, message, type = 'info') {
     store.notify(message, type);
     return;
   }
-  const host = document.querySelector('.toast-container') || document.body;
+  const host = document.getElementById('toast-container') || document.body;
   const el = document.createElement('div');
   el.className = `toast toast-${type}`;
   el.textContent = message;
@@ -46,20 +75,50 @@ function injectFallbackStyles() {
   style.id = 'pms-project-fallback-styles';
   style.textContent = `
     :where(.pms-project-shell) { display: flex; flex-direction: column; gap: 1rem; }
-    :where(.pms-project-header) { display: flex; flex-direction: column; gap: 0.75rem; padding: 1rem 1.25rem; border-radius: 10px; border: 1px solid var(--border, #2d333b); background: var(--bg-surface, #161b22); }
+    :where(.pms-project-header) { display: flex; flex-direction: column; gap: 0.65rem; padding: 1rem 1.2rem; border-radius: var(--radius-md, 10px); border: 1px solid var(--border, #2d333b); background: var(--surface, #161b22); }
     :where(.pms-project-top) { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 0.75rem; }
-    :where(.pms-project-title-row) { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
-    :where(.pms-project-title-row h1) { margin: 0; font-size: 1.35rem; }
-    :where(.pms-project-actions) { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
-    :where(.pms-project-meta) { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; font-size: 0.85rem; color: var(--text-muted, #8b949e); }
+    :where(.pms-project-title-row) { display: flex; flex-wrap: wrap; align-items: center; gap: 0.55rem; }
+    :where(.pms-project-title-row h1) { margin: 0; font-size: 1.3rem; letter-spacing: -0.01em; }
+    :where(.pms-project-actions) { display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem; }
+    :where(.pms-project-meta) { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; font-size: 0.82rem; color: var(--text-muted, #8b949e); }
     :where(.pms-agent-strip) { display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem; }
+    :where(.space-badge) { display: inline-flex; align-items: center; gap: 0.35rem; font-weight: 500; }
+    :where(.space-dot) { width: 8px; height: 8px; border-radius: 999px; display: inline-block; flex-shrink: 0; }
+    :where(.space-icon) { font-size: 0.9em; line-height: 1; }
+    :where(.export-dropdown) { position: relative; display: inline-block; }
+    :where(.export-dropdown > summary) { list-style: none; cursor: pointer; user-select: none; }
+    :where(.export-dropdown > summary::-webkit-details-marker) { display: none; }
+    :where(.export-menu) {
+      position: absolute;
+      right: 0;
+      top: calc(100% + 4px);
+      z-index: 40;
+      min-width: 165px;
+      padding: 0.3rem;
+      border-radius: var(--radius-sm, 6px);
+      border: 1px solid var(--border-strong, rgba(148, 163, 184, 0.26));
+      background: var(--bg-elevated, #111622);
+      box-shadow: var(--shadow-md, 0 6px 20px rgba(0, 0, 0, 0.42));
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    :where(.export-menu-item) {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      padding: 0.42rem 0.6rem;
+      border-radius: 4px;
+      font-size: 12.5px;
+      color: var(--text, #eef2f8);
+      text-decoration: none;
+    }
+    :where(.export-menu-item:hover) { background: var(--surface-hover, #1d2536); }
     :where(.pms-resume-banner) { display: flex; justify-content: space-between; align-items: flex-start; gap: 0.75rem; padding: 0.85rem 1rem; border-radius: 8px; border: 1px solid var(--accent, #58a6ff); background: color-mix(in srgb, var(--accent, #58a6ff) 10%, transparent); }
     :where(.pms-tabs) { display: flex; flex-wrap: nowrap; gap: 0.35rem; border-bottom: 1px solid var(--border, #2d333b); padding-bottom: 0.5rem; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; scroll-snap-type: x proximity; max-width: 100%; }
     :where(.pms-tabs::-webkit-scrollbar) { display: none; }
     :where(.pms-tabs .tab) { flex: 0 0 auto; white-space: nowrap; scroll-snap-align: start; }
-    :where(.domain-dev) { background: rgba(59, 130, 246, 0.14); color: #60a5fa; border-color: rgba(59, 130, 246, 0.36); }
-    :where(.domain-academic) { background: rgba(168, 85, 247, 0.15); color: #c084fc; border-color: rgba(168, 85, 247, 0.38); }
-    :where(.domain-life) { background: rgba(16, 185, 129, 0.14); color: #34d399; border-color: rgba(16, 185, 129, 0.36); }
     @media (max-width: 640px) {
       :where(.pms-project-header) { padding: 0.85rem 0.9rem; }
       :where(.pms-project-actions) { width: 100%; }
@@ -68,14 +127,12 @@ function injectFallbackStyles() {
     }
     :where(.pms-tab-panel) { min-height: 240px; }
     :where(.pms-modal-backdrop) { position: fixed; inset: 0; z-index: 1000; background: rgba(0, 0, 0, 0.6); display: flex; align-items: center; justify-content: center; padding: 1rem; }
-    :where(.pms-modal) { width: min(720px, 100%); max-height: 90vh; overflow-y: auto; border-radius: 10px; border: 1px solid var(--border, #2d333b); background: var(--bg-surface, #161b22); color: var(--text, #e6edf3); padding: 1.25rem; display: flex; flex-direction: column; gap: 1rem; }
+    :where(.pms-modal) { width: min(720px, 100%); max-height: 90vh; overflow-y: auto; border-radius: 10px; border: 1px solid var(--border, #2d333b); background: var(--surface, #161b22); color: var(--text, #e6edf3); padding: 1.25rem; display: flex; flex-direction: column; gap: 1rem; }
     :where(.pms-modal-header) { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; }
     :where(.pms-modal-header h2, .pms-modal-header h3) { margin: 0; }
     :where(.pms-modal-footer) { display: flex; justify-content: flex-end; gap: 0.5rem; }
     :where(.pms-form-grid) { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0.75rem; }
     :where(.pms-form-group) { display: flex; flex-direction: column; gap: 0.35rem; }
-    :where(.pms-module-checklist) { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 0.45rem; }
-    :where(.pms-check-item) { display: flex; align-items: center; gap: 0.45rem; padding: 0.35rem 0.5rem; border: 1px solid var(--border, #2d333b); border-radius: 6px; cursor: pointer; font-size: 0.88rem; }
     :where(.pms-inline-row) { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
     :where(.pms-wip-grid) { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 0.5rem; }
     :where(.pms-wip-item) { display: flex; flex-direction: column; gap: 0.25rem; padding: 0.45rem 0.55rem; border: 1px solid var(--border, #2d333b); border-radius: 6px; background: var(--bg-subtle, #151b28); font-size: 0.82rem; }
@@ -99,13 +156,16 @@ function getTabCount(tabId, context) {
 }
 
 function getModuleMeta(moduleMap, moduleId) {
-  return moduleMap.get(moduleId) || {
-    id: moduleId,
-    name: moduleId,
-    description: 'Custom project module',
-    statuses: DEFAULT_CUSTOM_STATUSES,
-    fields: [],
-  };
+  return (
+    moduleMap.get(moduleId) || {
+      id: moduleId,
+      name: moduleId,
+      description: 'Custom project module',
+      renderer: 'table',
+      statuses: DEFAULT_CUSTOM_STATUSES,
+      fields: [],
+    }
+  );
 }
 
 function buildTabList(project) {
@@ -120,17 +180,35 @@ function buildTabList(project) {
   return tabs;
 }
 
-function openCustomizeModal(project, moduleDefs, { api, store, onSaved }) {
+function ensurePluginCss(plugin) {
+  if (!plugin?.css || !plugin?.id) return;
+  const selector = `link[data-pms-plugin-css="${CSS.escape(plugin.id)}"]`;
+  if (document.querySelector(selector)) return;
+  const link = document.createElement('link');
+  link.rel = 'stylesheet';
+  link.href = `/plugins/${encodeURIComponent(plugin.id)}/${encodeURIComponent(plugin.css)}`;
+  link.setAttribute('data-pms-plugin-css', plugin.id);
+  document.head.appendChild(link);
+}
+
+function openCustomizeModal(project, moduleDefs, { api, store, navigate, onSaved }) {
   const existing = document.querySelector('.pms-customize-modal-root');
   if (existing) existing.remove();
 
-  const knownIds = new Set(moduleDefs.map((m) => m.id));
+  const liveModules =
+    Array.isArray(store?.state?.modules) && store.state.modules.length
+      ? store.state.modules
+      : moduleDefs;
+  const spaces = getSpacesList(store);
+  const currentSpace = resolveProjectSpace(project, spaces);
+
+  const knownIds = new Set(liveModules.map((m) => m.id));
   const customEnabled = (project.enabled_modules || []).filter((id) => !knownIds.has(id));
   const selectedSet = new Set(project.enabled_modules || []);
-  const currentDomain = getDomainMeta(project).id;
-  const initialColumns = Array.isArray(project.columns) && project.columns.length
-    ? project.columns
-    : ['backlog', 'todo', 'in_progress', 'in_review', 'done'];
+  const initialColumns =
+    Array.isArray(project.columns) && project.columns.length
+      ? project.columns
+      : ['backlog', 'todo', 'in_progress', 'in_review', 'done'];
   const wipDraft = new Map(
     Object.entries(project.wip_limits && typeof project.wip_limits === 'object' ? project.wip_limits : {}).map(
       ([col, val]) => [col, Number(val) > 0 ? String(Number(val)) : '']
@@ -165,8 +243,13 @@ function openCustomizeModal(project, moduleDefs, { api, store, onSaved }) {
 
   const renderChecklist = () => {
     const items = [
-      ...moduleDefs.map((m) => ({ id: m.id, name: m.name, isCustom: false })),
-      ...customEnabled.map((id) => ({ id, name: `${id} (custom)`, isCustom: true })),
+      ...liveModules.map((m) => ({
+        id: m.id,
+        name: m.name || m.id,
+        renderer: m.renderer,
+        isCustom: m.is_builtin === false || m.category === 'custom',
+      })),
+      ...customEnabled.map((id) => ({ id, name: `${id} (custom)`, renderer: 'table', isCustom: true })),
     ];
     return items
       .map(
@@ -184,7 +267,7 @@ function openCustomizeModal(project, moduleDefs, { api, store, onSaved }) {
     <div class="modal modal-lg pms-modal" role="dialog" aria-modal="true" aria-label="Customize Project">
       <div class="modal-header pms-modal-header">
         <h3>Customize Project</h3>
-        <button type="button" class="btn btn-ghost btn-sm modal-close" data-action="close">&times;</button>
+        <button type="button" class="btn btn-ghost btn-sm modal-close" data-action="close" aria-label="Close">&times;</button>
       </div>
       <form class="modal-body pms-project-shell" id="pms-customize-form">
         <div class="form-grid pms-form-grid">
@@ -193,11 +276,14 @@ function openCustomizeModal(project, moduleDefs, { api, store, onSaved }) {
             <input id="cust-name" class="input" name="name" type="text" required value="${escapeHtml(project.name || '')}" />
           </div>
           <div class="field pms-form-group">
-            <label class="field-label" for="cust-domain">Life Domain</label>
+            <label class="field-label" for="cust-domain">Space</label>
             <select id="cust-domain" class="select" name="domain">
-              ${DOMAINS.map(
-                (d) => `<option value="${escapeHtml(d.id)}" ${d.id === currentDomain ? 'selected' : ''}>${escapeHtml(d.label)}</option>`
-              ).join('')}
+              ${spaces
+                .map((s) => {
+                  const label = s.icon ? `${s.icon} ${s.name}` : s.name;
+                  return `<option value="${escapeHtml(s.id)}" ${s.id === currentSpace.id ? 'selected' : ''}>${escapeHtml(label)}</option>`;
+                })
+                .join('')}
             </select>
           </div>
           <div class="field pms-form-group" style="grid-column:1 / -1;">
@@ -217,13 +303,16 @@ function openCustomizeModal(project, moduleDefs, { api, store, onSaved }) {
         </div>
 
         <div class="field pms-form-group">
-          <label class="field-label">Enabled Modules</label>
+          <div class="pms-inline-row" style="justify-content:space-between;">
+            <label class="field-label" style="margin:0;">Enabled Modules</label>
+            <a href="#/customize" class="btn btn-ghost btn-sm" id="cust-create-module-link">Create Custom Module &rarr;</a>
+          </div>
           <div class="module-toggle-grid" id="cust-module-checklist">
             ${renderChecklist()}
           </div>
           <div class="pms-inline-row" style="margin-top:0.35rem;">
-            <input id="cust-new-module" class="input" type="text" placeholder="Add custom module ID (e.g. datasets, hardware)" style="flex:1;min-width:180px;" />
-            <button type="button" class="btn btn-sm" id="cust-add-module-btn">+ Add Custom Module</button>
+            <input id="cust-new-module" class="input" type="text" placeholder="Quick-attach module ID (e.g. datasets, hardware)" style="flex:1;min-width:180px;" />
+            <button type="button" class="btn btn-sm" id="cust-add-module-btn">+ Attach ID</button>
           </div>
         </div>
 
@@ -255,10 +344,32 @@ function openCustomizeModal(project, moduleDefs, { api, store, onSaved }) {
 
   document.body.appendChild(root);
 
-  const close = () => root.remove();
+  const onKeyDown = (e) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      close();
+    }
+  };
+
+  const close = () => {
+    window.removeEventListener('keydown', onKeyDown);
+    root.remove();
+  };
+
+  window.addEventListener('keydown', onKeyDown);
   root.addEventListener('click', (e) => {
     if (e.target === root || e.target.closest('[data-action="close"]')) {
       close();
+    }
+  });
+
+  root.querySelector('#cust-create-module-link')?.addEventListener('click', (e) => {
+    e.preventDefault();
+    close();
+    if (typeof navigate === 'function') {
+      navigate('/customize');
+    } else {
+      window.location.hash = '#/customize';
     }
   });
 
@@ -363,7 +474,7 @@ function openCustomizeModal(project, moduleDefs, { api, store, onSaved }) {
 
     const enabledModules = Array.from(selectedSet);
     const repoPathVal = form.elements.repo_path.value.trim();
-    const domain = form.elements.domain?.value || currentDomain;
+    const domain = form.elements.domain?.value || currentSpace.id;
 
     saveBtn.disabled = true;
     saveBtn.textContent = 'Saving...';
@@ -390,234 +501,49 @@ function openCustomizeModal(project, moduleDefs, { api, store, onSaved }) {
   });
 }
 
-async function renderGenericModuleTable(panelEl, moduleId, { project, api, store, moduleDef, refreshProject }) {
-  const statuses = Array.isArray(moduleDef?.statuses) && moduleDef.statuses.length
-    ? moduleDef.statuses
-    : DEFAULT_CUSTOM_STATUSES;
-
-  let items = [];
-  panelEl.innerHTML = `<div class="loading muted">Loading ${escapeHtml(moduleDef?.name || moduleId)}...</div>`;
-  try {
-    items = await api.listModuleItems(project.id, moduleId);
-  } catch (err) {
-    panelEl.innerHTML = `<div class="empty-state">Failed to load items: ${escapeHtml(err.message)}</div>`;
-    return;
-  }
-
-  const openItemModal = (existing = null) => {
-    const root = document.createElement('div');
-    root.className = 'modal-backdrop pms-modal-backdrop';
-    const currentStatus = existing?.status || statuses[0] || 'open';
-    const statusOptions = statuses.includes(currentStatus) ? statuses : [currentStatus, ...statuses];
-
-    root.innerHTML = `
-      <div class="modal pms-modal" role="dialog" aria-modal="true">
-        <div class="modal-header pms-modal-header">
-          <h3>${existing ? 'Edit Item' : `Add ${escapeHtml(moduleDef?.name || moduleId)} Item`}</h3>
-          <button type="button" class="btn btn-ghost btn-sm modal-close" data-action="close">&times;</button>
-        </div>
-        <form class="modal-body pms-project-shell" id="generic-item-form">
-          <div class="pms-form-grid">
-            <div class="form-group pms-form-group">
-              <label class="label">Title</label>
-              <input class="input" name="title" type="text" required value="${escapeHtml(existing?.title || '')}" />
-            </div>
-            <div class="form-group pms-form-group">
-              <label class="label">Status</label>
-              <select class="select" name="status">
-                ${statusOptions.map((s) => `<option value="${escapeHtml(s)}" ${s === currentStatus ? 'selected' : ''}>${escapeHtml(s)}</option>`).join('')}
-              </select>
-            </div>
-          </div>
-          <div class="form-group pms-form-group">
-            <label class="label">Data (JSON object)</label>
-            <textarea class="textarea mono" name="data" rows="6">${escapeHtml(JSON.stringify(existing?.data || {}, null, 2))}</textarea>
-            <small class="muted" id="generic-json-err" style="color:var(--danger, #f85149);display:none;"></small>
-          </div>
-          <div class="modal-footer pms-modal-footer">
-            <button type="button" class="btn btn-ghost" data-action="close">Cancel</button>
-            <button type="submit" class="btn btn-primary">Save</button>
-          </div>
-        </form>
-      </div>
-    `;
-    document.body.appendChild(root);
-
-    const close = () => root.remove();
-    root.addEventListener('click', (e) => {
-      if (e.target === root || e.target.closest('[data-action="close"]')) close();
-    });
-
-    const form = root.querySelector('#generic-item-form');
-    const errEl = root.querySelector('#generic-json-err');
-    form.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      errEl.style.display = 'none';
-      let parsed = {};
-      const raw = form.elements.data.value.trim();
-      if (raw) {
-        try {
-          parsed = JSON.parse(raw);
-          if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-            throw new Error('Data must be a JSON object');
-          }
-        } catch (err) {
-          errEl.textContent = err.message;
-          errEl.style.display = 'block';
-          return;
-        }
-      }
-      try {
-        await api.upsertModuleItem({
-          id: existing?.id,
-          project_id: project.id,
-          module_id: moduleId,
-          item_type: existing?.item_type || moduleId,
-          title: form.elements.title.value.trim(),
-          status: form.elements.status.value,
-          data: parsed,
-          position: existing?.position,
-        });
-        notify(store, 'Item saved', 'success');
-        close();
-        await renderGenericModuleTable(panelEl, moduleId, { project, api, store, moduleDef, refreshProject });
-      } catch (err) {
-        notify(store, `Save failed: ${err.message}`, 'error');
-      }
-    });
-  };
-
-  const rowsHtml = items
-    .map((item) => {
-      const dataPairs = item.data && typeof item.data === 'object' ? Object.entries(item.data) : [];
-      const dataSummary = dataPairs.length
-        ? dataPairs
-            .slice(0, 4)
-            .map(([k, v]) => `<span class="badge">${escapeHtml(k)}: ${escapeHtml(typeof v === 'string' ? v : JSON.stringify(v))}</span>`)
-            .join(' ')
-        : '<span class="muted">-</span>';
-      const rowStatuses = statuses.includes(item.status) ? statuses : [item.status, ...statuses];
-
-      return `
-        <tr data-item-id="${escapeHtml(item.id)}">
-          <td><strong>${escapeHtml(item.title)}</strong></td>
-          <td>
-            <select class="select select-sm generic-status-select" data-id="${escapeHtml(item.id)}">
-              ${rowStatuses.map((s) => `<option value="${escapeHtml(s)}" ${s === item.status ? 'selected' : ''}>${escapeHtml(s)}</option>`).join('')}
-            </select>
-          </td>
-          <td>${dataSummary}</td>
-          <td class="muted">${escapeHtml(formatRelative(item.updated_at) || formatDate(item.updated_at) || '')}</td>
-          <td>
-            <div class="pms-inline-row">
-              <button type="button" class="btn btn-secondary btn-sm generic-edit-btn" data-id="${escapeHtml(item.id)}">Edit</button>
-              <button type="button" class="btn btn-danger btn-sm generic-del-btn" data-id="${escapeHtml(item.id)}">Delete</button>
-            </div>
-          </td>
-        </tr>
-      `;
-    })
-    .join('');
-
-  panelEl.innerHTML = `
-    <div class="card">
-      <div class="toolbar" style="display:flex;justify-content:space-between;align-items:center;gap:0.75rem;flex-wrap:wrap;margin-bottom:0.75rem;">
-        <div>
-          <h3 style="margin:0;">${escapeHtml(moduleDef?.name || moduleId)}</h3>
-          <small class="muted">Custom / generic module workspace (${items.length} items)</small>
-        </div>
-        <button type="button" class="btn btn-primary btn-sm" id="generic-add-btn">+ Add Item</button>
-      </div>
-      ${
-        items.length
-          ? `<div class="table-wrap">
-              <table class="data-table">
-                <thead>
-                  <tr>
-                    <th>Title</th>
-                    <th>Status</th>
-                    <th>Fields</th>
-                    <th>Updated</th>
-                    <th>Actions</th>
-                  </tr>
-                </thead>
-                <tbody>${rowsHtml}</tbody>
-              </table>
-            </div>`
-          : `<div class="empty-state muted">No items in <code>${escapeHtml(moduleId)}</code> yet. Click <strong>+ Add Item</strong> to create one.</div>`
-      }
-    </div>
-  `;
-
-  panelEl.querySelector('#generic-add-btn')?.addEventListener('click', () => openItemModal(null));
-
-  const itemById = new Map(items.map((i) => [i.id, i]));
-  panelEl.querySelectorAll('.generic-status-select').forEach((sel) => {
-    sel.addEventListener('change', async () => {
-      const item = itemById.get(sel.dataset.id);
-      if (!item) return;
-      try {
-        await api.upsertModuleItem({
-          id: item.id,
-          project_id: project.id,
-          module_id: moduleId,
-          item_type: item.item_type,
-          title: item.title,
-          status: sel.value,
-          data: item.data || {},
-          position: item.position,
-        });
-        item.status = sel.value;
-        notify(store, 'Status updated', 'success');
-      } catch (err) {
-        notify(store, `Update failed: ${err.message}`, 'error');
-        sel.value = item.status;
-      }
-    });
-  });
-
-  panelEl.querySelectorAll('.generic-edit-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const item = itemById.get(btn.dataset.id);
-      if (item) openItemModal(item);
-    });
-  });
-
-  panelEl.querySelectorAll('.generic-del-btn').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      const item = itemById.get(btn.dataset.id);
-      if (!item || !window.confirm(`Delete "${item.title}"?`)) return;
-      try {
-        await api.deleteModuleItem(item.id);
-        notify(store, 'Item deleted', 'success');
-        await renderGenericModuleTable(panelEl, moduleId, { project, api, store, moduleDef, refreshProject });
-      } catch (err) {
-        notify(store, `Delete failed: ${err.message}`, 'error');
-      }
-    });
-  });
-}
-
 async function renderActiveTabPanel(panelEl, tabId, { project, api, store, moduleMap, refreshProject }) {
   const moduleDef = getModuleMeta(moduleMap, tabId);
-  if (!/^[a-z0-9_-]+$/i.test(tabId)) {
-    await renderGenericModuleTable(panelEl, tabId, { project, api, store, moduleDef, refreshProject });
-    return;
-  }
-
+  const ctx = { project, api, store, moduleDef, refreshProject };
   panelEl.innerHTML = `<div class="loading muted">Loading ${escapeHtml(getTabLabel(tabId, moduleMap))}...</div>`;
-  try {
-    const mod = await import(`../modules/${tabId}.js`);
-    if (typeof mod?.render === 'function') {
-      await mod.render(panelEl, { project, api, store, moduleDef, refreshProject });
-      return;
+
+  // 1. Check drop-in plugins first
+  const plugins = Array.isArray(store?.state?.plugins) ? store.state.plugins : [];
+  const plugin = plugins.find((p) => p && p.module_id === tabId && p.entry);
+  if (plugin) {
+    try {
+      ensurePluginCss(plugin);
+      const pluginUrl = `/plugins/${encodeURIComponent(plugin.id)}/${encodeURIComponent(plugin.entry)}`;
+      const mod = await import(pluginUrl);
+      if (typeof mod?.render === 'function') {
+        await mod.render(panelEl, ctx);
+        return;
+      }
+    } catch (err) {
+      console.warn(`Plugin renderer failed for "${tabId}", falling back:`, err);
     }
-  } catch (err) {
-    // Unknown/custom module ID without a built-in renderer falls back to generic editable table.
-    console.debug(`Falling back to generic module table for "${tabId}":`, err);
   }
 
-  await renderGenericModuleTable(panelEl, tabId, { project, api, store, moduleDef, refreshProject });
+  // 2. Built-in module renderers
+  const isBuiltin = tabId === 'logs' || moduleDef?.renderer === 'builtin' || BUILTIN_MODULES.has(tabId);
+  if (isBuiltin && /^[a-z0-9_-]+$/i.test(tabId)) {
+    try {
+      const mod = await import(`../modules/${tabId}.js`);
+      if (typeof mod?.render === 'function') {
+        await mod.render(panelEl, ctx);
+        return;
+      }
+    } catch (err) {
+      console.debug(`Built-in renderer failed for "${tabId}", falling back to Universal Lens:`, err);
+    }
+  }
+
+  // 3. Universal Schema Lens (custom_renderer.js)
+  try {
+    const { render } = await import('../modules/custom_renderer.js');
+    await render(panelEl, ctx);
+  } catch (err) {
+    panelEl.innerHTML = `<div class="empty-state">Failed to render module <code>${escapeHtml(tabId)}</code>: ${escapeHtml(err.message)}</div>`;
+  }
 }
 
 export async function renderProject(container, projectId, ctx) {
@@ -628,25 +554,41 @@ export async function renderProject(container, projectId, ctx) {
 
   let project;
   let context;
-  let moduleDefs = store?.state?.modules || [];
+  let moduleDefs = Array.isArray(store?.state?.modules) ? store.state.modules : [];
 
   try {
-    const fetches = [api.getProject(projectId), api.getProjectContext(projectId)];
-    if (!moduleDefs.length && typeof api.listModules === 'function') {
-      fetches.push(api.listModules());
+    const tasks = [
+      api.getProject(projectId),
+      api.getProjectContext(projectId),
+      !moduleDefs.length && typeof api.listModules === 'function' ? api.listModules() : Promise.resolve(null),
+      (!store?.state?.spaces?.length && typeof api.listSpaces === 'function')
+        ? api.listSpaces().catch(() => null)
+        : Promise.resolve(null),
+      (!store?.state?.plugins && typeof api.listPlugins === 'function')
+        ? api.listPlugins().catch(() => null)
+        : Promise.resolve(null),
+    ];
+    const [projRes, ctxRes, modsRes, spacesRes, pluginsRes] = await Promise.all(tasks);
+    project = projRes;
+    context = ctxRes;
+    if (Array.isArray(modsRes)) {
+      moduleDefs = modsRes;
+      if (store?.state) store.state.modules = modsRes;
     }
-    const results = await Promise.all(fetches);
-    project = results[0];
-    context = results[1];
-    if (results[2]) moduleDefs = results[2];
+    if (Array.isArray(spacesRes) && store?.state) {
+      store.state.spaces = spacesRes;
+    }
+    if (Array.isArray(pluginsRes) && store?.state) {
+      store.state.plugins = pluginsRes;
+    }
   } catch (err) {
     container.innerHTML = `
       <div class="card empty-state">
         <p>Could not load project <code>${escapeHtml(projectId)}</code>: ${escapeHtml(err.message)}</p>
-        <button type="button" class="btn btn-secondary" id="pms-back-home-err">Back to Mission Control</button>
+        <button type="button" class="btn btn-secondary" id="pms-back-home-err">Back to Projects</button>
       </div>
     `;
-    container.querySelector('#pms-back-home-err')?.addEventListener('click', () => navigate('/'));
+    container.querySelector('#pms-back-home-err')?.addEventListener('click', () => navigate('/projects'));
     return;
   }
 
@@ -662,22 +604,27 @@ export async function renderProject(container, projectId, ctx) {
 
   const agents = Array.isArray(context?.active_agents) ? context.active_agents : [];
   const agentsHtml = agents.length
-    ? agents
-        .map((a) => {
-          const title = [a.current_action, a.branch ? `branch: ${a.branch}` : '', formatRelative(a.last_heartbeat)]
-            .filter(Boolean)
-            .join(' • ');
-          return `
-            <span class="agent-strip-pill" title="${escapeHtml(title)}">
-              <span class="status-dot ${escapeHtml(a.state)}"></span>
-              <span class="agent-strip-name">${escapeHtml(a.agent_name || a.agent_id)}</span>
-              <span class="badge badge-${escapeHtml(a.state)}">${escapeHtml(a.state.replace('_', ' '))}</span>
-              ${a.current_action ? `<span class="text-muted">${escapeHtml(a.current_action)}</span>` : ''}
-            </span>
-          `;
-        })
-        .join('')
-    : '<span class="muted">No active agents on this project</span>';
+    ? `
+      <div class="pms-agent-strip">
+        <span class="muted" style="font-size:0.8rem;">Agents:</span>
+        ${agents
+          .map((a) => {
+            const title = [a.current_action, a.branch ? `branch: ${a.branch}` : '', formatRelative(a.last_heartbeat)]
+              .filter(Boolean)
+              .join(' • ');
+            return `
+              <span class="agent-strip-pill" title="${escapeHtml(title)}">
+                <span class="status-dot ${escapeHtml(a.state)}"></span>
+                <span class="agent-strip-name">${escapeHtml(a.agent_name || a.agent_id)}</span>
+                <span class="badge badge-${escapeHtml(a.state)}">${escapeHtml(a.state.replace('_', ' '))}</span>
+                ${a.current_action ? `<span class="text-muted">${escapeHtml(a.current_action)}</span>` : ''}
+              </span>
+            `;
+          })
+          .join('')}
+      </div>
+    `
+    : '';
 
   const customFieldEntries =
     project.custom_fields && typeof project.custom_fields === 'object' && !Array.isArray(project.custom_fields)
@@ -690,7 +637,8 @@ export async function renderProject(container, projectId, ctx) {
 
   const activeSprint = context?.active_sprint || null;
   const sprintTargetTab = tabs.includes('sprints') ? 'sprints' : tabs.includes('kanban') ? 'kanban' : tabs[0];
-  const domainMeta = getDomainMeta(project);
+  const space = resolveProjectSpace(project, getSpacesList(store));
+  const spaceColor = sanitizeCssColor(space.color);
 
   const tabsHtml = tabs
     .map((tabId, idx) => {
@@ -716,15 +664,17 @@ export async function renderProject(container, projectId, ctx) {
     <div class="pms-project-shell">
       <header class="card pms-project-header">
         <div class="pms-project-top">
-          <div>
+          <div style="min-width:0;flex:1;">
             <div style="margin-bottom:0.35rem;">
-              <a href="#/" class="btn btn-ghost btn-sm" id="pms-back-link">&larr; Mission Control</a>
+              <a href="#/projects" class="btn btn-ghost btn-sm" id="pms-back-link">&larr; Projects</a>
             </div>
             <div class="pms-project-title-row">
               <h1>${escapeHtml(project.name)}</h1>
-              <span class="badge mono">${escapeHtml(project.slug)}</span>
-              <span class="badge">${escapeHtml(project.template_id)}</span>
-              <span class="badge ${domainMeta.cls}" title="Life Domain">${escapeHtml(domainMeta.badge)}</span>
+              <span class="badge space-badge" title="Space: ${escapeHtml(space.name)}">
+                <span class="space-dot" style="background:${escapeHtml(spaceColor)};"></span>
+                ${space.icon ? `<span class="space-icon" aria-hidden="true">${escapeHtml(space.icon)}</span>` : ''}
+                <span>${escapeHtml(space.name)}</span>
+              </span>
               ${
                 activeSprint
                   ? `<button type="button" class="badge badge-working pms-sprint-badge" id="pms-active-sprint-badge" data-jump-tab="${escapeHtml(
@@ -744,23 +694,34 @@ export async function renderProject(container, projectId, ctx) {
                 (lc) => `<option value="${lc}" ${lc === project.lifecycle ? 'selected' : ''}>${lc}</option>`
               ).join('')}
             </select>
-            <a class="btn btn-secondary btn-sm" href="${escapeHtml(mdUrl)}" download="${escapeHtml(project.slug)}.md">Export MD</a>
-            <a class="btn btn-secondary btn-sm" href="${escapeHtml(jsonUrl)}" download="${escapeHtml(project.slug)}.json">Export JSON</a>
-            <a class="btn btn-secondary btn-sm" href="${escapeHtml(bibUrl)}" download="${escapeHtml(project.slug)}.bib">Export BibTeX</a>
-            <button type="button" class="btn btn-primary btn-sm" id="pms-customize-btn">Customize Project</button>
+            <details class="export-dropdown" id="pms-export-dropdown">
+              <summary class="btn btn-secondary btn-sm">Export &#9662;</summary>
+              <div class="export-menu" role="menu">
+                <a class="export-menu-item" role="menuitem" href="${escapeHtml(mdUrl)}" download="${escapeHtml(project.slug)}.md">
+                  <span>Markdown</span>
+                  <span class="text-faint mono">.md</span>
+                </a>
+                <a class="export-menu-item" role="menuitem" href="${escapeHtml(jsonUrl)}" download="${escapeHtml(project.slug)}.json">
+                  <span>JSON Bundle</span>
+                  <span class="text-faint mono">.json</span>
+                </a>
+                <a class="export-menu-item" role="menuitem" href="${escapeHtml(bibUrl)}" download="${escapeHtml(project.slug)}.bib">
+                  <span>BibTeX</span>
+                  <span class="text-faint mono">.bib</span>
+                </a>
+              </div>
+            </details>
+            <button type="button" class="btn btn-primary btn-sm" id="pms-customize-btn">Customize</button>
           </div>
         </div>
 
         <div class="pms-project-meta">
-          ${project.repo_path ? `<span class="mono">Repo: ${escapeHtml(project.repo_path)}</span>` : ''}
+          ${project.repo_path ? `<span class="mono">${escapeHtml(project.repo_path)}</span>` : ''}
           <span>Updated ${escapeHtml(formatRelative(project.updated_at) || formatDate(project.updated_at) || '')}</span>
           ${customFieldsHtml}
         </div>
 
-        <div class="pms-agent-strip">
-          <span class="muted" style="font-size:0.82rem;">Agents:</span>
-          ${agentsHtml}
-        </div>
+        ${agentsHtml}
       </header>
 
       ${
@@ -794,8 +755,27 @@ export async function renderProject(container, projectId, ctx) {
 
   container.querySelector('#pms-back-link')?.addEventListener('click', (e) => {
     e.preventDefault();
-    navigate('/');
+    navigate('/projects');
   });
+
+  const exportDropdown = container.querySelector('#pms-export-dropdown');
+  if (exportDropdown) {
+    exportDropdown.querySelectorAll('.export-menu-item').forEach((link) => {
+      link.addEventListener('click', () => {
+        exportDropdown.open = false;
+      });
+    });
+    const onDocClick = (e) => {
+      if (!exportDropdown.isConnected) {
+        document.removeEventListener('click', onDocClick);
+        return;
+      }
+      if (exportDropdown.open && !exportDropdown.contains(e.target)) {
+        exportDropdown.open = false;
+      }
+    };
+    document.addEventListener('click', onDocClick);
+  }
 
   const lifecycleSelect = container.querySelector('#pms-lifecycle-select');
   lifecycleSelect?.addEventListener('change', async () => {
@@ -812,7 +792,7 @@ export async function renderProject(container, projectId, ctx) {
   });
 
   container.querySelector('#pms-customize-btn')?.addEventListener('click', () => {
-    openCustomizeModal(project, moduleDefs, { api, store, onSaved: refreshProject });
+    openCustomizeModal(project, moduleDefs, { api, store, navigate, onSaved: refreshProject });
   });
 
   const resumeEditBtn = container.querySelector('#pms-resume-edit-btn');

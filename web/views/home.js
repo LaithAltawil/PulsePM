@@ -1,6 +1,14 @@
 import { escapeHtml, formatRelative, formatDate } from '../core/store.js';
 import { openTaskDrawer } from '../core/drawer.js';
 
+const DEFAULT_HOME_WIDGETS = ['kpis', 'agents', 'attention', 'projects'];
+
+const DEFAULT_SPACES = [
+  { id: 'dev', name: 'Engineering', icon: '⌘', color: '#6366f1' },
+  { id: 'academic', name: 'Academic', icon: '◎', color: '#0ea5e9' },
+  { id: 'life', name: 'Life', icon: '✦', color: '#10b981' },
+];
+
 const LIFECYCLE_TABS = [
   { id: 'active', label: 'Active' },
   { id: 'sidelined', label: 'Sidelined' },
@@ -9,17 +17,8 @@ const LIFECYCLE_TABS = [
   { id: 'all', label: 'All' },
 ];
 
-const DOMAIN_TABS = [
-  { id: 'all', label: 'All' },
-  { id: 'dev', label: 'Dev' },
-  { id: 'academic', label: 'Uni/Thesis' },
-  { id: 'life', label: 'Life' },
-];
-
 const VALID_AGENT_STATES = new Set(['working', 'in_review', 'blocked', 'idle']);
 const VALID_LIFECYCLES = new Set(['active', 'sidelined', 'completed', 'archived']);
-const VALID_DOMAINS = new Set(['dev', 'academic', 'life']);
-const VALID_DOMAIN_FILTERS = new Set(['all', 'dev', 'academic', 'life']);
 
 const uiState = {
   lifecycleTab: 'active',
@@ -39,6 +38,41 @@ const uiState = {
   feedback: null, // { kind: 'success' | 'error', text: string }
 };
 
+function sanitizeColor(color) {
+  const raw = String(color || '').trim();
+  if (!raw) return '';
+  if (/^#[0-9a-fA-F]{3,8}$/.test(raw)) return raw;
+  if (/^(rgb|rgba|hsl|hsla)\(\s*[0-9.,%\s+-]+\)$/i.test(raw)) return raw;
+  if (/^[a-zA-Z]{2,24}$/.test(raw)) return raw;
+  return '';
+}
+
+function getSpaces(store) {
+  const list = store?.state?.spaces;
+  if (Array.isArray(list) && list.length > 0) {
+    return list;
+  }
+  return DEFAULT_SPACES;
+}
+
+function getOrderedHomeWidgets(store) {
+  const configured = store?.state?.preferences?.home_widgets;
+  if (!Array.isArray(configured) || configured.length === 0) {
+    return [...DEFAULT_HOME_WIDGETS];
+  }
+  const validIds = new Set(DEFAULT_HOME_WIDGETS);
+  const seen = new Set();
+  const ordered = [];
+  for (const item of configured) {
+    const id = typeof item === 'string' ? item : item?.id;
+    const enabled = typeof item === 'string' ? true : item?.enabled !== false;
+    if (!id || !validIds.has(id) || !enabled || seen.has(id)) continue;
+    seen.add(id);
+    ordered.push(id);
+  }
+  return ordered;
+}
+
 function inferDomainFromTemplate(templateId) {
   const tpl = String(templateId || '').trim().toLowerCase();
   if (tpl === 'thesis' || tpl === 'research') return 'academic';
@@ -46,19 +80,37 @@ function inferDomainFromTemplate(templateId) {
   return 'dev';
 }
 
-function getDomainMeta(projectOrDomain, fallbackTemplateId = '') {
+function getProjectSpaceId(project) {
+  const raw =
+    typeof project === 'object' && project !== null
+      ? project.domain || inferDomainFromTemplate(project.template_id)
+      : project;
+  const normalized = String(raw || '').trim().toLowerCase();
+  return normalized || 'dev';
+}
+
+function resolveSpaceMeta(projectOrDomain, spaces, fallbackTemplateId = '') {
   const rawDomain =
     typeof projectOrDomain === 'object' && projectOrDomain !== null
       ? projectOrDomain.domain || inferDomainFromTemplate(projectOrDomain.template_id)
       : projectOrDomain || inferDomainFromTemplate(fallbackTemplateId);
-  const domain = sanitizeToken(rawDomain, VALID_DOMAINS, 'dev');
-  if (domain === 'academic') {
-    return { id: 'academic', label: 'Uni', cls: 'domain-academic' };
+  const key = String(rawDomain || '').trim().toLowerCase() || 'dev';
+  const list = Array.isArray(spaces) && spaces.length > 0 ? spaces : DEFAULT_SPACES;
+  const match = list.find((s) => String(s?.id || '').trim().toLowerCase() === key);
+  if (match) {
+    return {
+      id: String(match.id || key).trim().toLowerCase(),
+      name: match.name || match.id || key,
+      icon: match.icon || '',
+      color: sanitizeColor(match.color),
+    };
   }
-  if (domain === 'life') {
-    return { id: 'life', label: 'Life', cls: 'domain-life' };
-  }
-  return { id: 'dev', label: 'Dev', cls: 'domain-dev' };
+  return {
+    id: key,
+    name: key,
+    icon: '',
+    color: '',
+  };
 }
 
 function sanitizeToken(value, allowedSet, fallback) {
@@ -194,28 +246,41 @@ function injectHomeFallbackStyles() {
   const style = document.createElement('style');
   style.id = 'pms-home-fallback-styles';
   style.textContent = `
-    :where(.home-view) { min-width: 0; }
-    :where(.kpi-strip) { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin-bottom: 22px; }
+    :where(.home-view) { min-width: 0; display: flex; flex-direction: column; gap: 24px; }
+    :where(.home-widget-section) { min-width: 0; }
+    :where(.kpi-strip) { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
     :where(.kpi-card) { display: flex; flex-direction: column; gap: 4px; padding: 14px 16px; }
-    :where(.kpi-label) { font-size: 0.78rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted, #98a4b8); }
-    :where(.kpi-value) { font-size: 1.3rem; font-weight: 700; letter-spacing: -0.01em; line-height: 1.25; }
+    :where(.kpi-label) { font-size: 0.76rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted, #98a4b8); }
+    :where(.kpi-value) { font-size: 1.25rem; font-weight: 600; letter-spacing: -0.01em; line-height: 1.25; }
     :where(.kpi-sub) { font-size: 0.78rem; color: var(--text-faint, #67748b); }
     :where(.kpi-card.kpi-danger) { border-color: rgba(239, 68, 68, 0.45); background: color-mix(in srgb, var(--danger, #ef4444) 8%, var(--surface, #161c2a)); }
     :where(.kpi-card.kpi-danger .kpi-value) { color: var(--danger, #ef4444); }
-    :where(.home-task-title-btn) { background: none; border: none; padding: 0; margin: 0; color: inherit; font: inherit; font-weight: 600; font-size: 0.94rem; text-align: left; cursor: pointer; text-decoration: underline; text-decoration-color: rgba(148, 163, 184, 0.4); text-underline-offset: 2px; }
+    :where(.home-task-title-btn) { background: none; border: none; padding: 0; margin: 0; color: inherit; font: inherit; font-weight: 500; font-size: 0.93rem; text-align: left; cursor: pointer; text-decoration: underline; text-decoration-color: rgba(148, 163, 184, 0.35); text-underline-offset: 2px; }
     :where(.home-task-title-btn:hover) { color: var(--accent-hover, #818cf8); text-decoration-color: currentColor; }
-    :where(.domain-dev) { background: rgba(59, 130, 246, 0.14); color: #60a5fa; border-color: rgba(59, 130, 246, 0.36); }
-    :where(.domain-academic) { background: rgba(168, 85, 247, 0.15); color: #c084fc; border-color: rgba(168, 85, 247, 0.38); }
-    :where(.domain-life) { background: rgba(16, 185, 129, 0.14); color: #34d399; border-color: rgba(16, 185, 129, 0.36); }
-    :where(.home-directory-header) { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; flex-wrap: wrap; }
-    :where(.home-directory-controls) { display: flex; flex-direction: column; gap: 10px; margin-bottom: 14px; }
+    :where(.space-dot) { display: inline-block; width: 7px; height: 7px; border-radius: 999px; flex-shrink: 0; background: var(--text-faint, #67748b); }
+    :where(.space-icon) { font-size: 0.8rem; line-height: 1; opacity: 0.9; }
+    :where(.space-pill) { display: inline-flex; align-items: center; gap: 6px; }
+    :where(.space-badge) { display: inline-flex; align-items: center; gap: 5px; font-weight: 500; border: 1px solid var(--border, rgba(148, 163, 184, 0.16)); background: var(--bg-subtle, rgba(148, 163, 184, 0.08)); color: var(--text-muted, #98a4b8); }
+    :where(.home-directory-header) { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; flex-wrap: wrap; }
+    :where(.home-directory-controls) { display: flex; flex-direction: column; gap: 10px; margin-bottom: 16px; }
     :where(.home-filter-row) { display: flex; align-items: center; justify-content: space-between; gap: 10px 12px; flex-wrap: wrap; }
     :where(.home-pill-scroll) { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; max-width: 100%; }
     :where(.home-project-search-wrap) { min-width: 220px; flex: 1 1 260px; max-width: 340px; }
-    :where(.home-card-header) { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
-    :where(.home-card-title-wrap) { min-width: 0; flex: 1 1 160px; }
-    :where(.home-card-footer) { margin-top: auto; padding-top: 8px; border-top: 1px solid rgba(128, 128, 128, 0.16); display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
-    :where(.home-card-actions) { display: flex; gap: 6px; flex-wrap: wrap; }
+    :where(.home-project-card) { display: flex; flex-direction: column; gap: 10px; cursor: pointer; padding: 16px 18px; }
+    :where(.home-card-header) { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+    :where(.home-card-title-wrap) { min-width: 0; flex: 1 1 160px; display: flex; flex-direction: column; gap: 2px; }
+    :where(.home-card-meta-line) { font-size: 0.76rem; color: var(--text-faint, #67748b); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    :where(.home-card-health-line) { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; font-size: 0.77rem; color: var(--text-muted, #98a4b8); padding-top: 8px; border-top: 1px solid var(--border, rgba(148, 163, 184, 0.12)); }
+    :where(.home-card-footer) { margin-top: auto; padding-top: 10px; border-top: 1px solid var(--border, rgba(148, 163, 184, 0.14)); display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; min-height: 36px; }
+    :where(.home-card-actions), :where(.card-actions) { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; transition: opacity 0.15s ease; }
+    @media (hover: hover) and (pointer: fine) {
+      :where([data-project-card] .card-actions) { opacity: 0; }
+      :where([data-project-card]:hover .card-actions),
+      :where([data-project-card]:focus-within .card-actions) { opacity: 1; }
+    }
+    @media (hover: none), (pointer: coarse), (max-width: 768px) {
+      :where([data-project-card] .card-actions) { opacity: 1; }
+    }
     @media (max-width: 960px) { :where(.kpi-strip) { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
     @media (max-width: 640px) {
       :where(.home-project-search-wrap) { max-width: none; min-width: 0; flex: 1 1 100%; }
@@ -234,7 +299,7 @@ function renderFeedbackBanner() {
   const isErr = uiState.feedback.kind === 'error';
   const badgeClass = isErr ? 'badge-blocked' : 'badge-working';
   return `
-    <div class="card" style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px;padding:10px 14px;" data-feedback-banner>
+    <div class="card" style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 14px;" data-feedback-banner>
       <div style="display:flex;align-items:center;gap:10px;min-width:0;">
         <span class="badge ${badgeClass}">${isErr ? 'Error' : 'Done'}</span>
         <span style="font-size:0.9rem;">${escapeHtml(uiState.feedback.text)}</span>
@@ -259,7 +324,7 @@ function renderKpiStrip(dashboard, reviewTasks, blockedTasks) {
     : 'No active sprints';
 
   return `
-    <section class="kpi-strip" aria-label="Agile Pulse">
+    <section class="kpi-strip home-widget-section" aria-label="Agile Pulse">
       <div class="card kpi-card">
         <div class="kpi-label">Active Sprints</div>
         <div class="kpi-value">${activeSprints.length}</div>
@@ -298,9 +363,9 @@ function renderAgentStrip(agents, projectsById, projects) {
       .join('');
 
     return `
-      <section style="margin-bottom:24px;" aria-label="Live Multi-Agent Activity">
+      <section class="home-widget-section" aria-label="Live Multi-Agent Activity">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px;flex-wrap:wrap;">
-          <h2 style="margin:0;font-size:1.05rem;">Multi-Agent Activity</h2>
+          <h2 style="margin:0;font-size:1.02rem;font-weight:600;">Multi-Agent Activity</h2>
           <span class="pill">MCP: <code>pms mcp</code></span>
         </div>
         <div class="card empty-state" style="text-align:left;">
@@ -323,7 +388,7 @@ function renderAgentStrip(agents, projectsById, projects) {
           ${
             uiState.heartbeatFormOpen
               ? `
-            <form id="home-heartbeat-form" style="margin-top:14px;padding-top:14px;border-top:1px solid rgba(128,128,128,0.2);">
+            <form id="home-heartbeat-form" style="margin-top:14px;padding-top:14px;border-top:1px solid var(--border);">
               <div class="grid grid-3" style="gap:10px;">
                 <label style="display:flex;flex-direction:column;gap:4px;font-size:0.85rem;">
                   <span>Agent Name</span>
@@ -392,7 +457,7 @@ function renderAgentStrip(agents, projectsById, projects) {
       return `
         <article class="card" style="display:flex;flex-direction:column;gap:8px;">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-            <strong style="font-size:0.98rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+            <strong style="font-size:0.96rem;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
               ${escapeHtml(agent.agent_name || agent.agent_id)}
             </strong>
             <span class="badge badge-${state}">${escapeHtml(state)}</span>
@@ -401,7 +466,7 @@ function renderAgentStrip(agents, projectsById, projects) {
             <span style="opacity:0.7;">Project:</span>
             ${projectHtml}
           </div>
-          <div style="font-size:0.88rem;min-height:1.25em;opacity:0.9;">
+          <div style="font-size:0.87rem;min-height:1.25em;opacity:0.9;">
             ${
               agent.current_action
                 ? escapeHtml(truncateText(agent.current_action, 110))
@@ -422,9 +487,9 @@ function renderAgentStrip(agents, projectsById, projects) {
     .join('');
 
   return `
-    <section style="margin-bottom:24px;" aria-label="Live Multi-Agent Activity">
+    <section class="home-widget-section" aria-label="Live Multi-Agent Activity">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px;flex-wrap:wrap;">
-        <h2 style="margin:0;font-size:1.05rem;">Live Multi-Agent Activity</h2>
+        <h2 style="margin:0;font-size:1.02rem;font-weight:600;">Live Multi-Agent Activity</h2>
         <span class="pill">${agents.length} agent${agents.length === 1 ? '' : 's'} connected</span>
       </div>
       <div class="grid grid-3">
@@ -455,7 +520,7 @@ function renderAttentionInbox(reviewTasks, blockedTasks, recentBlockers, upcomin
           const isBusy = uiState.busyKey === `approve:${task.id}`;
 
           return `
-            <div style="padding:10px 0;border-bottom:1px solid rgba(128,128,128,0.16);display:flex;flex-direction:column;gap:8px;">
+            <div style="padding:10px 0;border-bottom:1px solid var(--border);display:flex;flex-direction:column;gap:8px;">
               <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;">
                 <button
                   type="button"
@@ -515,7 +580,7 @@ function renderAttentionInbox(reviewTasks, blockedTasks, recentBlockers, upcomin
       const slug = project?.slug || '';
       const reasonText = task.blocked_reason ? truncateText(task.blocked_reason, 160) : '';
       return `
-        <div style="padding:10px 0;border-bottom:1px solid rgba(128,128,128,0.16);display:flex;flex-direction:column;gap:6px;">
+        <div style="padding:10px 0;border-bottom:1px solid var(--border);display:flex;flex-direction:column;gap:6px;">
           <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;">
             <button
               type="button"
@@ -563,9 +628,9 @@ function renderAttentionInbox(reviewTasks, blockedTasks, recentBlockers, upcomin
       const project = projectsById.get(log.project_id);
       const slug = project?.slug || '';
       return `
-        <div style="padding:10px 0;border-bottom:1px solid rgba(128,128,128,0.16);display:flex;flex-direction:column;gap:6px;">
+        <div style="padding:10px 0;border-bottom:1px solid var(--border);display:flex;flex-direction:column;gap:6px;">
           <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;">
-            <strong style="font-size:0.92rem;">${escapeHtml(log.title)}</strong>
+            <strong style="font-size:0.92rem;font-weight:500;">${escapeHtml(log.title)}</strong>
             <span class="badge badge-blocked">blocker</span>
           </div>
           ${
@@ -600,9 +665,9 @@ function renderAttentionInbox(reviewTasks, blockedTasks, recentBlockers, upcomin
       const slug = project?.slug || '';
       const countdown = formatCountdown(m.due_date);
       return `
-        <div style="padding:10px 0;border-bottom:1px solid rgba(128,128,128,0.16);display:flex;flex-direction:column;gap:6px;">
+        <div style="padding:10px 0;border-bottom:1px solid var(--border);display:flex;flex-direction:column;gap:6px;">
           <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;">
-            <strong style="font-size:0.92rem;">${escapeHtml(m.title)}</strong>
+            <strong style="font-size:0.92rem;font-weight:500;">${escapeHtml(m.title)}</strong>
             <span class="badge badge-${countdown.badgeClass}">${escapeHtml(countdown.label)}</span>
           </div>
           <div class="pill-bar" style="justify-content:space-between;align-items:center;">
@@ -630,21 +695,21 @@ function renderAttentionInbox(reviewTasks, blockedTasks, recentBlockers, upcomin
       : '<div class="empty-state" style="padding:18px;">No blockers or upcoming deadlines.</div>';
 
   return `
-    <section style="margin-bottom:24px;" aria-label="Attention Inbox">
+    <section class="home-widget-section" aria-label="Attention Inbox">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px;">
-        <h2 style="margin:0;font-size:1.05rem;">Attention Inbox</h2>
+        <h2 style="margin:0;font-size:1.02rem;font-weight:600;">Attention Inbox</h2>
       </div>
       <div class="grid grid-2">
         <div class="card">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;">
-            <h3 style="margin:0;font-size:0.98rem;">Needs Review</h3>
+            <h3 style="margin:0;font-size:0.96rem;font-weight:600;">Needs Review</h3>
             <span class="pill">${reviewTasks.length}</span>
           </div>
           <div>${reviewHtml}</div>
         </div>
         <div class="card">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;">
-            <h3 style="margin:0;font-size:0.98rem;">Blockers &amp; Upcoming Deadlines</h3>
+            <h3 style="margin:0;font-size:0.96rem;font-weight:600;">Blockers &amp; Upcoming Deadlines</h3>
             <span class="pill">${blockedTasks.length + recentBlockers.length + upcomingMilestones.length}</span>
           </div>
           <div>${deadlinesBlock}</div>
@@ -663,7 +728,7 @@ function getLifecycleCounts(projects, domainFilter = 'all') {
     all: 0,
   };
   for (const p of projects) {
-    const dom = getDomainMeta(p).id;
+    const dom = getProjectSpaceId(p);
     if (domainFilter !== 'all' && dom !== domainFilter) continue;
     const lc = sanitizeToken(p.lifecycle, VALID_LIFECYCLES, 'active');
     counts[lc] += 1;
@@ -673,35 +738,31 @@ function getLifecycleCounts(projects, domainFilter = 'all') {
 }
 
 function getDomainCounts(projects, lifecycleFilter = 'active') {
-  const counts = {
-    all: 0,
-    dev: 0,
-    academic: 0,
-    life: 0,
-  };
+  const counts = { all: 0 };
   for (const p of projects) {
     const lc = sanitizeToken(p.lifecycle, VALID_LIFECYCLES, 'active');
     if (lifecycleFilter !== 'all' && lc !== lifecycleFilter) continue;
-    const dom = getDomainMeta(p).id;
-    counts[dom] += 1;
+    const dom = getProjectSpaceId(p);
+    counts[dom] = (counts[dom] || 0) + 1;
     counts.all += 1;
   }
   return counts;
 }
 
-function filterProjects(projects) {
+function filterProjects(projects, spaces) {
   const query = uiState.searchQuery.trim().toLowerCase();
   return projects.filter((p) => {
     const lc = sanitizeToken(p.lifecycle, VALID_LIFECYCLES, 'active');
     if (uiState.lifecycleTab !== 'all' && lc !== uiState.lifecycleTab) {
       return false;
     }
-    const dom = getDomainMeta(p).id;
+    const dom = getProjectSpaceId(p);
     if (uiState.domainTab !== 'all' && dom !== uiState.domainTab) {
       return false;
     }
     if (!query) return true;
-    const haystack = [p.name, p.slug, p.description, p.resume_summary, dom]
+    const spaceMeta = resolveSpaceMeta(p, spaces);
+    const haystack = [p.name, p.slug, p.description, p.resume_summary, dom, spaceMeta.name]
       .filter(Boolean)
       .join(' ')
       .toLowerCase();
@@ -723,13 +784,13 @@ function renderProjectHealthBlock(health) {
     const pct = totalPts > 0 ? Math.min(100, Math.max(0, Math.round((donePts / totalPts) * 100))) : 0;
     sprintHtml = `
       <div style="display:flex;flex-direction:column;gap:4px;">
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:0.78rem;">
-          <span style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:0.76rem;color:var(--text-muted);">
+          <span style="font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(
             health.active_sprint_name,
           )}</span>
-          <span class="muted" style="white-space:nowrap;">${donePts} / ${totalPts} pts</span>
+          <span style="white-space:nowrap;">${donePts} / ${totalPts} pts</span>
         </div>
-        <div class="progress-bar" style="height:5px;" title="${pct}% complete">
+        <div class="progress-bar" style="height:4px;" title="${pct}% complete">
           <div class="progress-fill" style="width:${pct}%;"></div>
         </div>
       </div>
@@ -737,26 +798,22 @@ function renderProjectHealthBlock(health) {
   }
 
   return `
-    <div style="display:flex;flex-direction:column;gap:6px;">
+    <div style="display:flex;flex-direction:column;gap:8px;">
       ${sprintHtml}
-      <div class="pill-bar">
-        <span class="pill" style="font-size:0.75rem;padding:2px 8px;">${openCount} open</span>
-        <span class="pill" style="font-size:0.75rem;padding:2px 8px;${
-          reviewCount > 0 ? 'color:var(--warning, #f59e0b);border-color:rgba(245,158,11,0.35);' : ''
-        }">${reviewCount} review</span>
-        <span class="pill${blockedCount > 0 ? ' badge-blocked' : ''}" style="font-size:0.75rem;padding:2px 8px;${
-          blockedCount > 0
-            ? 'background:var(--danger-bg, rgba(239,68,68,0.15));color:var(--danger, #ef4444);border-color:rgba(239,68,68,0.35);'
-            : ''
-        }">${blockedCount} blocked</span>
+      <div class="home-card-health-line">
+        <span>${openCount} open</span>
+        <span style="opacity:0.4;">&middot;</span>
+        <span style="${reviewCount > 0 ? 'color:var(--warning, #f59e0b);font-weight:500;' : ''}">${reviewCount} review</span>
+        <span style="opacity:0.4;">&middot;</span>
+        <span style="${blockedCount > 0 ? 'color:var(--danger, #ef4444);font-weight:500;' : ''}">${blockedCount} blocked</span>
       </div>
     </div>
   `;
 }
 
-function renderProjectCard(project, activeAgentsByProject, moduleMap, templateMap, healthByProject) {
+function renderProjectCard(project, activeAgentsByProject, moduleMap, templateMap, healthByProject, spaces) {
   const lifecycle = sanitizeToken(project.lifecycle, VALID_LIFECYCLES, 'active');
-  const domainMeta = getDomainMeta(project);
+  const spaceMeta = resolveSpaceMeta(project, spaces);
   const templateObj = templateMap.get(project.template_id);
   const templateLabel = templateObj?.name || project.template_id || 'custom';
   const liveAgents = activeAgentsByProject.get(project.id) || [];
@@ -772,12 +829,11 @@ function renderProjectCard(project, activeAgentsByProject, moduleMap, templateMa
     })
     .join('');
 
-  const modulePills = enabledModules
-    .map((modId) => {
-      const mod = moduleMap.get(modId);
-      return `<span class="pill">${escapeHtml(mod?.name || modId)}</span>`;
-    })
-    .join('');
+  const moduleSummary = enabledModules
+    .slice(0, 4)
+    .map((modId) => moduleMap.get(modId)?.name || modId)
+    .join(' · ');
+  const extraModulesCount = enabledModules.length > 4 ? ` +${enabledModules.length - 4}` : '';
 
   const lifecycleActions =
     lifecycle === 'active'
@@ -808,59 +864,72 @@ function renderProjectCard(project, activeAgentsByProject, moduleMap, templateMa
 
   const resumeBlock = project.resume_summary
     ? `
-      <div style="font-size:0.84rem;padding:8px 10px;border-radius:6px;background:rgba(128,128,128,0.08);">
-        <span style="font-weight:600;opacity:0.8;">Resume context:</span>
-        ${escapeHtml(truncateText(project.resume_summary, 180))}
+      <div style="font-size:0.83rem;padding:8px 10px;border-radius:6px;border:1px solid var(--border);background:var(--bg-subtle);color:var(--text-muted);">
+        <span style="font-weight:500;color:var(--text);">Resume:</span>
+        ${escapeHtml(truncateText(project.resume_summary, 160))}
       </div>
     `
     : '';
 
   const descriptionBlock = project.description
-    ? `<div style="font-size:0.88rem;opacity:0.85;">${escapeHtml(truncateText(project.description, 140))}</div>`
+    ? `<div style="font-size:0.86rem;color:var(--text-muted);line-height:1.45;">${escapeHtml(truncateText(project.description, 130))}</div>`
+    : '';
+
+  const spaceDotHtml = spaceMeta.color
+    ? `<span class="space-dot" style="background:${escapeHtml(spaceMeta.color)};"></span>`
+    : '';
+  const spaceIconHtml = spaceMeta.icon
+    ? `<span class="space-icon" aria-hidden="true">${escapeHtml(spaceMeta.icon)}</span>`
     : '';
 
   return `
     <article
-      class="card"
+      class="card home-project-card"
       data-project-card
       data-slug="${escapeHtml(project.slug)}"
-      style="display:flex;flex-direction:column;gap:10px;cursor:pointer;"
     >
       <div class="home-card-header">
         <div class="home-card-title-wrap">
           <a
             href="#/project/${encodeURIComponent(project.slug)}"
             data-nav-slug="${escapeHtml(project.slug)}"
-            style="font-weight:700;font-size:1.02rem;text-decoration:none;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"
+            style="font-weight:600;font-size:1rem;text-decoration:none;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text);"
           >
             ${escapeHtml(project.name)}
           </a>
-          <div style="font-size:0.78rem;opacity:0.65;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">/${escapeHtml(project.slug)}</div>
+          <div class="home-card-meta-line" title="/${escapeHtml(project.slug)} · ${escapeHtml(templateLabel)}">
+            /${escapeHtml(project.slug)} &middot; ${escapeHtml(templateLabel)}
+          </div>
         </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;flex-shrink:0;">
-          <span class="badge ${domainMeta.cls}" title="Life Domain">${escapeHtml(domainMeta.label)}</span>
-          <span class="badge badge-${lifecycle}">${escapeHtml(lifecycle)}</span>
+          <span class="badge space-badge" title="Space: ${escapeHtml(spaceMeta.name)}">
+            ${spaceDotHtml}${spaceIconHtml}<span>${escapeHtml(spaceMeta.name)}</span>
+          </span>
+          ${
+            lifecycle !== 'active'
+              ? `<span class="badge badge-${lifecycle}">${escapeHtml(lifecycle)}</span>`
+              : ''
+          }
         </div>
       </div>
 
-      <div class="pill-bar">
-        <span class="badge" title="Template: ${escapeHtml(templateLabel)}">${escapeHtml(
-          project.template_id || 'custom',
-        )}</span>
-        ${liveAgentBadges}
-      </div>
-
+      ${liveAgentBadges ? `<div class="pill-bar">${liveAgentBadges}</div>` : ''}
       ${descriptionBlock}
       ${renderProjectHealthBlock(health)}
       ${resumeBlock}
-
-      ${modulePills ? `<div class="pill-bar">${modulePills}</div>` : ''}
+      ${
+        moduleSummary
+          ? `<div class="home-card-meta-line" title="${escapeHtml(enabledModules.join(', '))}">${escapeHtml(
+              moduleSummary + extraModulesCount,
+            )}</div>`
+          : ''
+      }
 
       <div class="home-card-footer">
-        <span style="font-size:0.78rem;opacity:0.7;" title="${escapeHtml(project.updated_at || '')}">
+        <span style="font-size:0.76rem;color:var(--text-faint);" title="${escapeHtml(project.updated_at || '')}">
           Updated ${escapeHtml(formatRelative(project.updated_at))}
         </span>
-        <div class="home-card-actions">
+        <div class="home-card-actions card-actions">
           ${lifecycleActions}
         </div>
       </div>
@@ -868,10 +937,10 @@ function renderProjectCard(project, activeAgentsByProject, moduleMap, templateMa
   `;
 }
 
-function renderProjectsDirectory(projects, agents, modules, templates, healthByProject) {
+function renderProjectsDirectory(projects, agents, modules, templates, healthByProject, spaces) {
   const counts = getLifecycleCounts(projects, uiState.domainTab);
   const domainCounts = getDomainCounts(projects, uiState.lifecycleTab);
-  const filtered = filterProjects(projects);
+  const filtered = filterProjects(projects, spaces);
 
   const moduleMap = new Map((modules || []).map((m) => [m.id, m]));
   const templateMap = new Map((templates || []).map((t) => [t.id, t]));
@@ -886,21 +955,42 @@ function renderProjectsDirectory(projects, agents, modules, templates, healthByP
     activeAgentsByProject.set(agent.project_id, list);
   }
 
-  const domainPillsHtml = DOMAIN_TABS.map((dom) => {
-    const isActive = uiState.domainTab === dom.id;
-    const cls = dom.id === 'all' ? '' : ` domain-${dom.id}`;
-    return `
+  const allActive = uiState.domainTab === 'all';
+  const spacePills = [
+    `
       <button
         type="button"
-        class="pill${isActive ? ' active' : ''}${cls}"
+        class="pill space-pill${allActive ? ' active' : ''}"
         data-action="select-domain-tab"
-        data-domain="${dom.id}"
-        aria-pressed="${isActive ? 'true' : 'false'}"
+        data-domain="all"
+        aria-pressed="${allActive ? 'true' : 'false'}"
       >
-        ${escapeHtml(dom.label)} (${domainCounts[dom.id] ?? 0})
+        All (${domainCounts.all ?? 0})
       </button>
-    `;
-  }).join('');
+    `,
+    ...spaces.map((space) => {
+      const sid = String(space.id || '').trim().toLowerCase();
+      const isActive = uiState.domainTab === sid;
+      const safeColor = sanitizeColor(space.color);
+      const dotHtml = safeColor
+        ? `<span class="space-dot" style="background:${escapeHtml(safeColor)};"></span>`
+        : '<span class="space-dot"></span>';
+      const iconHtml = space.icon
+        ? `<span class="space-icon" aria-hidden="true">${escapeHtml(space.icon)}</span>`
+        : '';
+      return `
+        <button
+          type="button"
+          class="pill space-pill${isActive ? ' active' : ''}"
+          data-action="select-domain-tab"
+          data-domain="${escapeHtml(sid)}"
+          aria-pressed="${isActive ? 'true' : 'false'}"
+        >
+          ${dotHtml}${iconHtml}<span>${escapeHtml(space.name || sid)} (${domainCounts[sid] ?? 0})</span>
+        </button>
+      `;
+    }),
+  ].join('');
 
   const tabsHtml = LIFECYCLE_TABS.map((tab) => {
     const isActive = uiState.lifecycleTab === tab.id;
@@ -920,7 +1010,7 @@ function renderProjectsDirectory(projects, agents, modules, templates, healthByP
 
   const cardsHtml = filtered.length
     ? `<div class="grid grid-3">${filtered
-        .map((p) => renderProjectCard(p, activeAgentsByProject, moduleMap, templateMap, healthByProject))
+        .map((p) => renderProjectCard(p, activeAgentsByProject, moduleMap, templateMap, healthByProject, spaces))
         .join('')}</div>`
     : `
       <div class="card empty-state">
@@ -935,7 +1025,7 @@ function renderProjectsDirectory(projects, agents, modules, templates, healthByP
           ${
             projects.length === 0
               ? 'Create a dev, thesis, research, life, or hybrid project, or import an exported JSON bundle.'
-              : 'Try clearing the search query or switching domain/lifecycle filters (projects are never hard-deleted).'
+              : 'Try clearing the search query or switching space/lifecycle filters (projects are never hard-deleted).'
           }
         </div>
         <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;">
@@ -946,7 +1036,7 @@ function renderProjectsDirectory(projects, agents, modules, templates, healthByP
           }
           ${
             uiState.domainTab !== 'all'
-              ? '<button type="button" class="btn btn-ghost btn-sm" data-action="select-domain-tab" data-domain="all">Show All Domains</button>'
+              ? '<button type="button" class="btn btn-ghost btn-sm" data-action="select-domain-tab" data-domain="all">Show All Spaces</button>'
               : ''
           }
           <button type="button" class="btn btn-primary btn-sm" data-action="new-project">+ New Project</button>
@@ -955,9 +1045,9 @@ function renderProjectsDirectory(projects, agents, modules, templates, healthByP
     `;
 
   return `
-    <section aria-label="Projects Directory">
+    <section class="home-widget-section" aria-label="Projects Directory">
       <div class="home-directory-header">
-        <h2 style="margin:0;font-size:1.05rem;">Projects Directory</h2>
+        <h2 style="margin:0;font-size:1.02rem;font-weight:600;">Projects Directory</h2>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
           <button type="button" class="btn btn-primary btn-sm" data-action="new-project">+ New Project</button>
           <button type="button" class="btn btn-ghost btn-sm" data-action="trigger-import" ${
@@ -970,8 +1060,8 @@ function renderProjectsDirectory(projects, agents, modules, templates, healthByP
       </div>
 
       <div class="home-directory-controls">
-        <div class="pill-bar home-pill-scroll" role="group" aria-label="Life domain filter">
-          ${domainPillsHtml}
+        <div class="pill-bar home-pill-scroll" role="group" aria-label="Space filter">
+          ${spacePills}
         </div>
         <div class="home-filter-row">
           <div class="pill-bar home-pill-scroll" role="tablist" aria-label="Project lifecycle filter">
@@ -1120,11 +1210,10 @@ function bindEvents(container) {
       }
 
       if (action === 'select-domain-tab') {
-        uiState.domainTab = sanitizeToken(
-          actionEl.dataset.domain,
-          VALID_DOMAIN_FILTERS,
-          'all',
-        );
+        const raw = String(actionEl.dataset.domain || 'all').trim().toLowerCase();
+        const spaces = getSpaces(ctx.store);
+        const validSet = new Set(['all', ...spaces.map((s) => String(s.id || '').trim().toLowerCase())]);
+        uiState.domainTab = validSet.has(raw) ? raw : 'all';
         rerender();
         return;
       }
@@ -1235,18 +1324,28 @@ export async function renderHome(container, ctx) {
   if (!container) return;
   injectHomeFallbackStyles();
 
-  const syncExternalDomain = (activeCtx) => {
+  const syncExternalDomain = (activeCtx, spaces) => {
     const extDomain = activeCtx?.activeDomain ?? activeCtx?.store?.state?.activeDomain ?? null;
     if (extDomain !== null && extDomain !== undefined && extDomain !== uiState.lastExternalDomain) {
       uiState.lastExternalDomain = extDomain;
-      uiState.domainTab = sanitizeToken(extDomain, VALID_DOMAIN_FILTERS, 'all');
+      const validSet = new Set(['all', ...spaces.map((s) => String(s.id || '').trim().toLowerCase())]);
+      const normalized = String(extDomain || '').trim().toLowerCase();
+      uiState.domainTab = validSet.has(normalized) ? normalized : 'all';
     }
   };
 
   const paint = () => {
     const activeCtx = container._homeCtx || ctx;
-    syncExternalDomain(activeCtx);
     const state = activeCtx?.store?.state || {};
+    const spaces = getSpaces(activeCtx?.store);
+    syncExternalDomain(activeCtx, spaces);
+
+    // Ensure current domainTab remains valid if a space was removed
+    const validSpaceIds = new Set(['all', ...spaces.map((s) => String(s.id || '').trim().toLowerCase())]);
+    if (!validSpaceIds.has(uiState.domainTab)) {
+      uiState.domainTab = 'all';
+    }
+
     const dashboard = state.dashboard || {};
     const projects = Array.isArray(dashboard.projects) ? dashboard.projects : [];
     const agents = Array.isArray(dashboard.agents) ? dashboard.agents : [];
@@ -1274,13 +1373,34 @@ export async function renderHome(container, ctx) {
     const selStart = searchWasFocused ? activeEl.selectionStart : null;
     const selEnd = searchWasFocused ? activeEl.selectionEnd : null;
 
+    const widgetRenderers = {
+      kpis: () => renderKpiStrip(dashboard, reviewTasks, blockedTasks),
+      agents: () => renderAgentStrip(agents, projectsById, projects),
+      attention: () =>
+        renderAttentionInbox(reviewTasks, blockedTasks, recentBlockers, upcomingMilestones, projectsById),
+      projects: () => renderProjectsDirectory(projects, agents, modules, templates, healthByProject, spaces),
+    };
+
+    const orderedWidgetIds = getOrderedHomeWidgets(activeCtx?.store);
+    const widgetsHtml =
+      orderedWidgetIds.length > 0
+        ? orderedWidgetIds
+            .map((id) => (typeof widgetRenderers[id] === 'function' ? widgetRenderers[id]() : ''))
+            .join('')
+        : `
+          <div class="card empty-state">
+            <div style="font-weight:600;margin-bottom:6px;">All Home widgets are hidden</div>
+            <div style="font-size:0.9rem;color:var(--text-muted);margin-bottom:12px;">
+              Enable widgets in Customize Studio to display your dashboard sections.
+            </div>
+            <a href="#/customize" class="btn btn-primary btn-sm">Open Customize Studio</a>
+          </div>
+        `;
+
     container.innerHTML = `
       <div class="home-view">
         ${renderFeedbackBanner()}
-        ${renderKpiStrip(dashboard, reviewTasks, blockedTasks)}
-        ${renderAgentStrip(agents, projectsById, projects)}
-        ${renderAttentionInbox(reviewTasks, blockedTasks, recentBlockers, upcomingMilestones, projectsById)}
-        ${renderProjectsDirectory(projects, agents, modules, templates, healthByProject)}
+        ${widgetsHtml}
       </div>
     `;
 

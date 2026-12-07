@@ -2,6 +2,36 @@ PRAGMA journal_mode = WAL;
 PRAGMA foreign_keys = ON;
 PRAGMA busy_timeout = 5000;
 
+CREATE TABLE IF NOT EXISTS spaces (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    icon TEXT NOT NULL DEFAULT '●',
+    color TEXT NOT NULL DEFAULT '#6366f1',
+    position INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS custom_modules (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    category TEXT NOT NULL DEFAULT 'custom',
+    description TEXT NOT NULL DEFAULT '',
+    storage TEXT NOT NULL DEFAULT 'module_items',
+    renderer TEXT NOT NULL DEFAULT 'table',
+    statuses_json TEXT NOT NULL DEFAULT '["open","in_progress","done"]',
+    fields_json TEXT NOT NULL DEFAULT '[]',
+    is_builtin INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS user_settings (
+    key TEXT PRIMARY KEY,
+    value_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS templates (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
@@ -19,7 +49,7 @@ CREATE TABLE IF NOT EXISTS projects (
     name TEXT NOT NULL,
     description TEXT NOT NULL DEFAULT '',
     lifecycle TEXT NOT NULL DEFAULT 'active' CHECK (lifecycle IN ('active', 'sidelined', 'completed', 'archived')),
-    domain TEXT NOT NULL DEFAULT 'dev' CHECK (domain IN ('dev', 'academic', 'life')),
+    domain TEXT NOT NULL DEFAULT 'dev',
     template_id TEXT NOT NULL DEFAULT 'dev',
     enabled_modules TEXT NOT NULL DEFAULT '["kanban","sprints","timeline","git_links"]',
     columns_json TEXT NOT NULL DEFAULT '["backlog","todo","in_progress","in_review","done"]',
@@ -74,6 +104,7 @@ CREATE TABLE IF NOT EXISTS tasks (
     blocked_reason TEXT,
     checklist_json TEXT NOT NULL DEFAULT '[]',
     is_focus INTEGER NOT NULL DEFAULT 0,
+    recurrence TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -146,7 +177,7 @@ CREATE TABLE IF NOT EXISTS inbox_items (
     id TEXT PRIMARY KEY,
     title TEXT NOT NULL,
     notes TEXT NOT NULL DEFAULT '',
-    domain TEXT NOT NULL DEFAULT 'life' CHECK (domain IN ('dev', 'academic', 'life')),
+    domain TEXT NOT NULL DEFAULT 'life',
     status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'promoted', 'archived')),
     promoted_task_id TEXT REFERENCES tasks(id) ON DELETE SET NULL,
     created_at TEXT NOT NULL,

@@ -29,7 +29,11 @@ const PROJECT_COLS: &str =
 const SPRINT_COLS: &str =
     "id, project_id, name, goal, status, start_date, end_date, committed_points, completed_points, retro_went_well, retro_to_improve, retro_actions, created_at, updated_at";
 const TASK_COLS: &str =
-    "id, project_id, title, description, status, priority, assignee, claimed_by_agent, claimed_at, tags, due_date, custom_fields, position, sprint_id, story_points, started_at, completed_at, blocked_reason, checklist_json, is_focus, created_at, updated_at";
+    "id, project_id, title, description, status, priority, assignee, claimed_by_agent, claimed_at, tags, due_date, custom_fields, position, sprint_id, story_points, started_at, completed_at, blocked_reason, checklist_json, is_focus, recurrence, created_at, updated_at";
+const SPACE_COLS: &str =
+    "id, name, icon, color, position, created_at, updated_at";
+const MODULE_COLS: &str =
+    "id, name, category, description, storage, renderer, statuses_json, fields_json, is_builtin";
 const MILESTONE_COLS: &str =
     "id, project_id, title, description, kind, due_date, status, depends_on, created_at, updated_at";
 const AGENT_COLS: &str =
@@ -124,8 +128,35 @@ fn row_to_task(row: &Row<'_>) -> rusqlite::Result<Task> {
         blocked_reason: row.get(17)?,
         checklist: parse_json_col(row, 18)?,
         is_focus: row.get::<_, i64>(19)? != 0,
-        created_at: row.get(20)?,
-        updated_at: row.get(21)?,
+        recurrence: row.get(20)?,
+        created_at: row.get(21)?,
+        updated_at: row.get(22)?,
+    })
+}
+
+fn row_to_space(row: &Row<'_>) -> rusqlite::Result<Space> {
+    Ok(Space {
+        id: row.get(0)?,
+        name: row.get(1)?,
+        icon: row.get(2)?,
+        color: row.get(3)?,
+        position: row.get(4)?,
+        created_at: row.get(5)?,
+        updated_at: row.get(6)?,
+    })
+}
+
+fn row_to_module(row: &Row<'_>) -> rusqlite::Result<ModuleDefinition> {
+    Ok(ModuleDefinition {
+        id: row.get(0)?,
+        name: row.get(1)?,
+        category: row.get(2)?,
+        description: row.get(3)?,
+        storage: row.get(4)?,
+        renderer: row.get(5)?,
+        statuses: parse_json_col(row, 6)?,
+        fields: parse_json_col(row, 7)?,
+        is_builtin: row.get::<_, i64>(8)? != 0,
     })
 }
 
@@ -272,6 +303,85 @@ fn trim_non_empty(opt: Option<String>) -> Option<String> {
     opt.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
 }
 
+fn normalize_recurrence(raw: Option<String>) -> Result<Option<String>> {
+    match trim_non_empty(raw) {
+        Some(r) => {
+            if !is_valid_recurrence(&r) {
+                bail!("Invalid recurrence: {}", r);
+            }
+            Ok(Some(r))
+        }
+        None => Ok(None),
+    }
+}
+
+fn slugify_identifier(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut last_sep = false;
+    for ch in raw.chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+            last_sep = false;
+        } else if ch == '_' {
+            out.push('_');
+            last_sep = false;
+        } else if !last_sep && !out.is_empty() {
+            out.push('-');
+            last_sep = true;
+        }
+    }
+    out.trim_matches(|c| c == '-' || c == '_').to_string()
+}
+
+fn days_in_month(year: i32, month: u32) -> u32 {
+    let (ny, nm) = if month == 12 {
+        (year + 1, 1)
+    } else {
+        (year, month + 1)
+    };
+    let first_next = NaiveDate::from_ymd_opt(ny, nm, 1).expect("valid next month");
+    first_next.pred_opt().expect("valid prev day").day()
+}
+
+fn next_due_date(current_due: Option<&str>, recurrence: &str) -> String {
+    let base = current_due
+        .and_then(|s| {
+            let trimmed = s.trim();
+            NaiveDate::parse_from_str(trimmed, "%Y-%m-%d")
+                .ok()
+                .or_else(|| {
+                    trimmed
+                        .get(..10)
+                        .and_then(|d| NaiveDate::parse_from_str(d, "%Y-%m-%d").ok())
+                })
+        })
+        .unwrap_or_else(|| Utc::now().date_naive());
+
+    let next = match recurrence {
+        "daily" => base + Duration::days(1),
+        "weekdays" => match base.weekday() {
+            chrono::Weekday::Fri => base + Duration::days(3),
+            chrono::Weekday::Sat => base + Duration::days(2),
+            _ => base + Duration::days(1),
+        },
+        "weekly" => base + Duration::days(7),
+        "monthly" => {
+            let (next_year, next_month) = if base.month() == 12 {
+                (base.year() + 1, 1)
+            } else {
+                (base.year(), base.month() + 1)
+            };
+            let last_day = days_in_month(next_year, next_month);
+            let clamped_day = base.day().min(last_day);
+            NaiveDate::from_ymd_opt(next_year, next_month, clamped_day)
+                .unwrap_or_else(|| base + Duration::days(30))
+        }
+        _ => base + Duration::days(1),
+    };
+
+    next.format("%Y-%m-%d").to_string()
+}
+
 fn parse_rfc3339_utc(s: &str) -> Option<DateTime<Utc>> {
     DateTime::parse_from_rfc3339(s)
         .ok()
@@ -359,6 +469,8 @@ struct ImportTaskData {
     checklist: Option<Vec<ChecklistItem>>,
     #[serde(default)]
     is_focus: Option<bool>,
+    #[serde(default)]
+    recurrence: Option<String>,
     #[serde(default)]
     created_at: Option<String>,
     #[serde(default)]
@@ -557,19 +669,21 @@ impl Database {
     }
 
     pub fn list_templates(&self) -> Result<Vec<ProjectTemplate>> {
-        self.with_conn(|conn| {
-            let sql = format!("SELECT {} FROM templates ORDER BY created_at ASC, id ASC", TEMPLATE_COLS);
-            let mut stmt = conn.prepare(&sql)?;
-            let rows = stmt.query_map([], row_to_template)?;
-            let mut out = Vec::new();
-            for r in rows {
-                out.push(r?);
-            }
-            Ok(out)
-        })
+        self.with_conn(Self::list_templates_conn)
     }
 
-    pub fn upsert_template(&self, tpl: ProjectTemplate) -> Result<ProjectTemplate> {
+    fn list_templates_conn(conn: &Connection) -> Result<Vec<ProjectTemplate>> {
+        let sql = format!("SELECT {} FROM templates ORDER BY created_at ASC, id ASC", TEMPLATE_COLS);
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map([], row_to_template)?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
+    fn upsert_template_conn(conn: &Connection, tpl: ProjectTemplate) -> Result<ProjectTemplate> {
         let now = now_iso();
         let created_at = if tpl.created_at.trim().is_empty() {
             now.clone()
@@ -580,32 +694,34 @@ impl Database {
         let columns_json = serde_json::to_string(&tpl.columns)?;
         let schema_json = serde_json::to_string(&tpl.custom_field_schema)?;
 
-        self.with_conn(|conn| {
-            conn.execute(
-                "INSERT INTO templates
-                 (id, name, description, default_modules, columns_json, custom_field_schema, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-                 ON CONFLICT(id) DO UPDATE SET
-                    name = excluded.name,
-                    description = excluded.description,
-                    default_modules = excluded.default_modules,
-                    columns_json = excluded.columns_json,
-                    custom_field_schema = excluded.custom_field_schema,
-                    updated_at = excluded.updated_at",
-                params![
-                    tpl.id,
-                    tpl.name,
-                    tpl.description,
-                    default_modules,
-                    columns_json,
-                    schema_json,
-                    created_at,
-                    now
-                ],
-            )?;
-            Self::get_template_conn(conn, &tpl.id)?
-                .context("Upserted template could not be reloaded")
-        })
+        conn.execute(
+            "INSERT INTO templates
+             (id, name, description, default_modules, columns_json, custom_field_schema, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+             ON CONFLICT(id) DO UPDATE SET
+                name = excluded.name,
+                description = excluded.description,
+                default_modules = excluded.default_modules,
+                columns_json = excluded.columns_json,
+                custom_field_schema = excluded.custom_field_schema,
+                updated_at = excluded.updated_at",
+            params![
+                tpl.id,
+                tpl.name,
+                tpl.description,
+                default_modules,
+                columns_json,
+                schema_json,
+                created_at,
+                now
+            ],
+        )?;
+        Self::get_template_conn(conn, &tpl.id)?
+            .context("Upserted template could not be reloaded")
+    }
+
+    pub fn upsert_template(&self, tpl: ProjectTemplate) -> Result<ProjectTemplate> {
+        self.with_conn(|conn| Self::upsert_template_conn(conn, tpl))
     }
 
     pub fn list_projects(
@@ -920,6 +1036,8 @@ impl Database {
             .unwrap_or("todo")
             .to_string();
 
+        let recurrence = normalize_recurrence(input.recurrence)?;
+
         self.with_conn(|conn| {
             let project = Self::get_project_by_id_or_slug_conn(conn, &input.project_id)?
                 .with_context(|| format!("Project not found: {}", input.project_id))?;
@@ -971,14 +1089,15 @@ impl Database {
                 blocked_reason,
                 checklist: input.checklist.unwrap_or_default(),
                 is_focus: input.is_focus.unwrap_or(false),
+                recurrence,
                 created_at: now.clone(),
                 updated_at: now,
             };
 
             conn.execute(
                 "INSERT INTO tasks
-                 (id, project_id, title, description, status, priority, assignee, claimed_by_agent, claimed_at, tags, due_date, custom_fields, position, sprint_id, story_points, started_at, completed_at, blocked_reason, checklist_json, is_focus, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)",
+                 (id, project_id, title, description, status, priority, assignee, claimed_by_agent, claimed_at, tags, due_date, custom_fields, position, sprint_id, story_points, started_at, completed_at, blocked_reason, checklist_json, is_focus, recurrence, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)",
                 params![
                     task.id,
                     task.project_id,
@@ -1000,6 +1119,7 @@ impl Database {
                     task.blocked_reason,
                     serde_json::to_string(&task.checklist)?,
                     i64::from(task.is_focus),
+                    task.recurrence,
                     task.created_at,
                     task.updated_at
                 ],
@@ -1015,11 +1135,17 @@ impl Database {
                 bail!("Invalid priority: {}", priority);
             }
         }
+        let next_recurrence = match input.recurrence {
+            Some(opt) => Some(normalize_recurrence(opt)?),
+            None => None,
+        };
 
         self.with_conn(|conn| {
+            let tx = conn.unchecked_transaction()?;
             let mut task =
-                Self::get_task_conn(conn, id)?.with_context(|| format!("Task not found: {}", id))?;
+                Self::get_task_conn(&tx, id)?.with_context(|| format!("Task not found: {}", id))?;
             let prev_status = task.status.clone();
+            let prev_due_date = task.due_date.clone();
             let now = now_iso();
 
             if let Some(title) = input.title {
@@ -1068,6 +1194,9 @@ impl Database {
             if let Some(is_focus) = input.is_focus {
                 task.is_focus = is_focus;
             }
+            if let Some(recurrence) = next_recurrence {
+                task.recurrence = recurrence;
+            }
 
             if task.status != prev_status {
                 if task.status == "done" {
@@ -1089,9 +1218,9 @@ impl Database {
                 }
             }
 
-            task.updated_at = now;
+            task.updated_at = now.clone();
 
-            conn.execute(
+            tx.execute(
                 "UPDATE tasks SET
                     title = ?1,
                     description = ?2,
@@ -1111,8 +1240,9 @@ impl Database {
                     blocked_reason = ?16,
                     checklist_json = ?17,
                     is_focus = ?18,
-                    updated_at = ?19
-                 WHERE id = ?20",
+                    recurrence = ?19,
+                    updated_at = ?20
+                 WHERE id = ?21",
                 params![
                     task.title,
                     task.description,
@@ -1132,11 +1262,61 @@ impl Database {
                     task.blocked_reason,
                     serde_json::to_string(&task.checklist)?,
                     i64::from(task.is_focus),
+                    task.recurrence,
                     task.updated_at,
                     task.id
                 ],
             )?;
 
+            if prev_status != "done" && task.status == "done" {
+                if let Some(ref rec) = task.recurrence {
+                    if !rec.is_empty() {
+                        let next_date = next_due_date(prev_due_date.as_deref(), rec);
+                        let max_pos: Option<f64> = tx.query_row(
+                            "SELECT MAX(position) FROM tasks WHERE project_id = ?1 AND status = 'todo'",
+                            params![task.project_id],
+                            |r| r.get(0),
+                        )?;
+                        let next_pos = max_pos.map(|m| m + 1.0).unwrap_or(1.0);
+                        let next_checklist: Vec<ChecklistItem> = task
+                            .checklist
+                            .iter()
+                            .map(|item| ChecklistItem {
+                                id: new_id(),
+                                text: item.text.clone(),
+                                done: false,
+                            })
+                            .collect();
+                        let next_id = new_id();
+
+                        tx.execute(
+                            "INSERT INTO tasks
+                             (id, project_id, title, description, status, priority, assignee, claimed_by_agent, claimed_at, tags, due_date, custom_fields, position, sprint_id, story_points, started_at, completed_at, blocked_reason, checklist_json, is_focus, recurrence, created_at, updated_at)
+                             VALUES (?1, ?2, ?3, ?4, 'todo', ?5, ?6, NULL, NULL, ?7, ?8, ?9, ?10, ?11, ?12, NULL, NULL, NULL, ?13, 0, ?14, ?15, ?16)",
+                            params![
+                                next_id,
+                                task.project_id,
+                                task.title,
+                                task.description,
+                                task.priority,
+                                task.assignee,
+                                serde_json::to_string(&task.tags)?,
+                                next_date,
+                                serde_json::to_string(&task.custom_fields)?,
+                                next_pos,
+                                task.sprint_id,
+                                task.story_points,
+                                serde_json::to_string(&next_checklist)?,
+                                rec,
+                                now,
+                                now
+                            ],
+                        )?;
+                    }
+                }
+            }
+
+            tx.commit()?;
             Ok(task)
         })
     }
@@ -2317,7 +2497,8 @@ impl Database {
                     "SELECT t.id, t.project_id, t.title, t.description, t.status, t.priority,
                             t.assignee, t.claimed_by_agent, t.claimed_at, t.tags, t.due_date,
                             t.custom_fields, t.position, t.sprint_id, t.story_points, t.started_at,
-                            t.completed_at, t.blocked_reason, t.checklist_json, t.is_focus, t.created_at, t.updated_at
+                            t.completed_at, t.blocked_reason, t.checklist_json, t.is_focus, t.recurrence,
+                            t.created_at, t.updated_at
                      FROM tasks t
                      JOIN projects p ON t.project_id = p.id
                      WHERE p.lifecycle = 'active' AND t.status IN ('in_review', 'advisor_review')
@@ -2650,11 +2831,12 @@ impl Database {
                 let blocked_reason = trim_non_empty(t.blocked_reason);
                 let checklist_json = serde_json::to_string(&t.checklist.unwrap_or_default())?;
                 let is_focus = i64::from(t.is_focus.unwrap_or(false));
+                let recurrence = trim_non_empty(t.recurrence).filter(|r| is_valid_recurrence(r));
 
                 tx.execute(
                     "INSERT INTO tasks
-                     (id, project_id, title, description, status, priority, assignee, claimed_by_agent, claimed_at, tags, due_date, custom_fields, position, sprint_id, story_points, started_at, completed_at, blocked_reason, checklist_json, is_focus, created_at, updated_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, NULL, ?8, ?9, ?10, ?11, NULL, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
+                     (id, project_id, title, description, status, priority, assignee, claimed_by_agent, claimed_at, tags, due_date, custom_fields, position, sprint_id, story_points, started_at, completed_at, blocked_reason, checklist_json, is_focus, recurrence, created_at, updated_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, NULL, ?8, ?9, ?10, ?11, NULL, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
                     params![
                         new_task_id,
                         project.id,
@@ -2673,6 +2855,7 @@ impl Database {
                         blocked_reason,
                         checklist_json,
                         is_focus,
+                        recurrence,
                         created_at,
                         updated_at
                     ],
@@ -2973,14 +3156,15 @@ impl Database {
                 blocked_reason: None,
                 checklist: Vec::new(),
                 is_focus: input.is_focus.unwrap_or(false),
+                recurrence: None,
                 created_at: now.clone(),
                 updated_at: now.clone(),
             };
 
             tx.execute(
                 "INSERT INTO tasks
-                 (id, project_id, title, description, status, priority, assignee, claimed_by_agent, claimed_at, tags, due_date, custom_fields, position, sprint_id, story_points, started_at, completed_at, blocked_reason, checklist_json, is_focus, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)",
+                 (id, project_id, title, description, status, priority, assignee, claimed_by_agent, claimed_at, tags, due_date, custom_fields, position, sprint_id, story_points, started_at, completed_at, blocked_reason, checklist_json, is_focus, recurrence, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)",
                 params![
                     task.id,
                     task.project_id,
@@ -3002,6 +3186,7 @@ impl Database {
                     task.blocked_reason,
                     serde_json::to_string(&task.checklist)?,
                     i64::from(task.is_focus),
+                    task.recurrence,
                     task.created_at,
                     task.updated_at
                 ],
@@ -3393,6 +3578,368 @@ impl Database {
                 digest,
                 history,
             })
+        })
+    }
+
+    fn get_space_conn(conn: &Connection, id: &str) -> Result<Option<Space>> {
+        let sql = format!("SELECT {} FROM spaces WHERE id = ?1", SPACE_COLS);
+        Ok(conn.query_row(&sql, params![id], row_to_space).optional()?)
+    }
+
+    fn list_spaces_conn(conn: &Connection) -> Result<Vec<Space>> {
+        let sql = format!(
+            "SELECT {} FROM spaces ORDER BY position ASC, created_at ASC",
+            SPACE_COLS
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map([], row_to_space)?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
+    fn upsert_space_conn(conn: &Connection, input: UpsertSpaceInput) -> Result<Space> {
+        let name = input.name.trim().to_string();
+        if name.is_empty() {
+            bail!("Space name cannot be empty");
+        }
+
+        let id = match trim_non_empty(input.id) {
+            Some(raw) => slugify_identifier(&raw),
+            None => slugify_identifier(&name),
+        };
+        if !is_valid_domain(&id) {
+            bail!("Invalid space id: {}", id);
+        }
+
+        let icon = trim_non_empty(input.icon).unwrap_or_else(|| "●".to_string());
+        let color = trim_non_empty(input.color).unwrap_or_else(|| "#6366f1".to_string());
+        let position = match input.position {
+            Some(pos) => pos,
+            None => {
+                if let Some(existing) = Self::get_space_conn(conn, &id)? {
+                    existing.position
+                } else {
+                    let max_pos: Option<i32> =
+                        conn.query_row("SELECT MAX(position) FROM spaces", [], |r| r.get(0))?;
+                    max_pos.map(|m| m + 1).unwrap_or(0)
+                }
+            }
+        };
+
+        let now = now_iso();
+        conn.execute(
+            "INSERT INTO spaces (id, name, icon, color, position, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT(id) DO UPDATE SET
+                name = excluded.name,
+                icon = excluded.icon,
+                color = excluded.color,
+                position = excluded.position,
+                updated_at = excluded.updated_at",
+            params![id, name, icon, color, position, now, now],
+        )?;
+
+        Self::get_space_conn(conn, &id)?.context("Upserted space could not be reloaded")
+    }
+
+    pub fn list_spaces(&self) -> Result<Vec<Space>> {
+        self.with_conn(Self::list_spaces_conn)
+    }
+
+    pub fn upsert_space(&self, input: UpsertSpaceInput) -> Result<Space> {
+        self.with_conn(|conn| Self::upsert_space_conn(conn, input))
+    }
+
+    pub fn delete_space(&self, id: &str) -> std::result::Result<bool, RepoError> {
+        let outcome = self.with_conn(|conn| {
+            let tx = conn.unchecked_transaction()?;
+            let space_ids: Vec<String> = {
+                let mut stmt =
+                    tx.prepare("SELECT id FROM spaces ORDER BY position ASC, created_at ASC")?;
+                let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+                let mut ids = Vec::new();
+                for r in rows {
+                    ids.push(r?);
+                }
+                ids
+            };
+
+            if !space_ids.iter().any(|s| s == id) {
+                return Ok(Ok(false));
+            }
+            if space_ids.len() <= 1 {
+                return Ok(Err(RepoError::Validation(
+                    "Cannot delete the last remaining space".into(),
+                )));
+            }
+
+            let Some(fallback_id) = space_ids.into_iter().find(|s| s != id) else {
+                return Ok(Err(RepoError::Validation(
+                    "Cannot delete the last remaining space".into(),
+                )));
+            };
+
+            tx.execute(
+                "UPDATE projects SET domain = ?1 WHERE domain = ?2",
+                params![fallback_id, id],
+            )?;
+            tx.execute(
+                "UPDATE inbox_items SET domain = ?1 WHERE domain = ?2",
+                params![fallback_id, id],
+            )?;
+            let deleted = tx.execute("DELETE FROM spaces WHERE id = ?1", params![id])?;
+
+            tx.commit()?;
+            Ok(Ok(deleted > 0))
+        })?;
+
+        outcome
+    }
+
+    fn get_module_conn(conn: &Connection, id: &str) -> Result<Option<ModuleDefinition>> {
+        let sql = format!("SELECT {} FROM custom_modules WHERE id = ?1", MODULE_COLS);
+        Ok(conn
+            .query_row(&sql, params![id], row_to_module)
+            .optional()?)
+    }
+
+    fn list_modules_conn(conn: &Connection) -> Result<Vec<ModuleDefinition>> {
+        let sql = format!(
+            "SELECT {} FROM custom_modules ORDER BY is_builtin DESC, category ASC, name ASC",
+            MODULE_COLS
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map([], row_to_module)?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
+    fn upsert_module_conn(
+        conn: &Connection,
+        input: UpsertModuleInput,
+    ) -> Result<ModuleDefinition> {
+        let name = input.name.trim().to_string();
+        if name.is_empty() {
+            bail!("Module name cannot be empty");
+        }
+
+        let id = match trim_non_empty(input.id) {
+            Some(raw) => slugify_identifier(&raw),
+            None => slugify_identifier(&name),
+        };
+        if id.is_empty() || !is_valid_domain(&id) {
+            bail!("Invalid module id: {}", id);
+        }
+
+        let renderer = {
+            let trimmed = input.renderer.trim();
+            if trimmed.is_empty() {
+                "table".to_string()
+            } else {
+                if !is_valid_renderer(trimmed) {
+                    bail!("Invalid module renderer: {}", trimmed);
+                }
+                trimmed.to_string()
+            }
+        };
+
+        let category = {
+            let trimmed = input.category.trim();
+            if trimmed.is_empty() {
+                "custom".to_string()
+            } else {
+                trimmed.to_string()
+            }
+        };
+
+        let statuses: Vec<String> = {
+            let cleaned: Vec<String> = input
+                .statuses
+                .into_iter()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect();
+            if cleaned.is_empty() {
+                vec![
+                    "open".to_string(),
+                    "in_progress".to_string(),
+                    "done".to_string(),
+                ]
+            } else {
+                cleaned
+            }
+        };
+
+        let existing = Self::get_module_conn(conn, &id)?;
+        let (storage, is_builtin) = match existing {
+            Some(ref m) if m.is_builtin => (m.storage.clone(), true),
+            _ => ("module_items".to_string(), false),
+        };
+
+        let statuses_json = serde_json::to_string(&statuses)?;
+        let fields_json = serde_json::to_string(&input.fields)?;
+        let now = now_iso();
+
+        conn.execute(
+            "INSERT INTO custom_modules
+             (id, name, category, description, storage, renderer, statuses_json, fields_json, is_builtin, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+             ON CONFLICT(id) DO UPDATE SET
+                name = excluded.name,
+                category = excluded.category,
+                description = excluded.description,
+                storage = excluded.storage,
+                renderer = excluded.renderer,
+                statuses_json = excluded.statuses_json,
+                fields_json = excluded.fields_json,
+                is_builtin = excluded.is_builtin,
+                updated_at = excluded.updated_at",
+            params![
+                id,
+                name,
+                category,
+                input.description,
+                storage,
+                renderer,
+                statuses_json,
+                fields_json,
+                i64::from(is_builtin),
+                now,
+                now
+            ],
+        )?;
+
+        Self::get_module_conn(conn, &id)?.context("Upserted module could not be reloaded")
+    }
+
+    pub fn list_modules(&self) -> Result<Vec<ModuleDefinition>> {
+        self.with_conn(Self::list_modules_conn)
+    }
+
+    pub fn get_module(&self, id: &str) -> Result<Option<ModuleDefinition>> {
+        self.with_conn(|conn| Self::get_module_conn(conn, id))
+    }
+
+    pub fn upsert_module(&self, input: UpsertModuleInput) -> Result<ModuleDefinition> {
+        self.with_conn(|conn| Self::upsert_module_conn(conn, input))
+    }
+
+    pub fn delete_module(&self, id: &str) -> std::result::Result<bool, RepoError> {
+        let outcome = self.with_conn(|conn| {
+            let Some(module) = Self::get_module_conn(conn, id)? else {
+                return Ok(Ok(false));
+            };
+            if module.is_builtin {
+                return Ok(Err(RepoError::Validation(
+                    "Built-in modules cannot be deleted (disable them per project instead)".into(),
+                )));
+            }
+            let deleted = conn.execute("DELETE FROM custom_modules WHERE id = ?1", params![id])?;
+            Ok(Ok(deleted > 0))
+        })?;
+
+        outcome
+    }
+
+    fn get_preferences_conn(conn: &Connection) -> Result<UserPreferences> {
+        let raw: Option<String> = conn
+            .query_row(
+                "SELECT value_json FROM user_settings WHERE key = 'preferences'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(raw
+            .and_then(|s| serde_json::from_str::<UserPreferences>(&s).ok())
+            .unwrap_or_default())
+    }
+
+    fn save_preferences_conn(
+        conn: &Connection,
+        prefs: &UserPreferences,
+    ) -> Result<UserPreferences> {
+        let json = serde_json::to_string(prefs)?;
+        let now = now_iso();
+        conn.execute(
+            "INSERT INTO user_settings (key, value_json, updated_at)
+             VALUES ('preferences', ?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET
+                value_json = excluded.value_json,
+                updated_at = excluded.updated_at",
+            params![json, now],
+        )?;
+        Ok(prefs.clone())
+    }
+
+    pub fn get_preferences(&self) -> Result<UserPreferences> {
+        self.with_conn(Self::get_preferences_conn)
+    }
+
+    pub fn save_preferences(&self, prefs: UserPreferences) -> Result<UserPreferences> {
+        self.with_conn(|conn| Self::save_preferences_conn(conn, &prefs))
+    }
+
+    fn export_setup_pack_conn(conn: &Connection) -> Result<SetupPack> {
+        Ok(SetupPack {
+            version: 1,
+            exported_at: now_iso(),
+            spaces: Self::list_spaces_conn(conn)?,
+            modules: Self::list_modules_conn(conn)?,
+            templates: Self::list_templates_conn(conn)?,
+            preferences: Self::get_preferences_conn(conn)?,
+        })
+    }
+
+    pub fn export_setup_pack(&self) -> Result<SetupPack> {
+        self.with_conn(Self::export_setup_pack_conn)
+    }
+
+    pub fn import_setup_pack(&self, pack: SetupPack) -> Result<SetupPack> {
+        self.with_conn(|conn| {
+            let tx = conn.unchecked_transaction()?;
+
+            for sp in pack.spaces {
+                Self::upsert_space_conn(
+                    &tx,
+                    UpsertSpaceInput {
+                        id: Some(sp.id),
+                        name: sp.name,
+                        icon: Some(sp.icon),
+                        color: Some(sp.color),
+                        position: Some(sp.position),
+                    },
+                )?;
+            }
+
+            for m in pack.modules {
+                Self::upsert_module_conn(
+                    &tx,
+                    UpsertModuleInput {
+                        id: Some(m.id),
+                        name: m.name,
+                        category: m.category,
+                        description: m.description,
+                        renderer: m.renderer,
+                        statuses: m.statuses,
+                        fields: m.fields,
+                    },
+                )?;
+            }
+
+            for tpl in pack.templates {
+                Self::upsert_template_conn(&tx, tpl)?;
+            }
+
+            Self::save_preferences_conn(&tx, &pack.preferences)?;
+
+            tx.commit()?;
+            Self::export_setup_pack_conn(conn)
         })
     }
 }

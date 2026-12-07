@@ -1,7 +1,8 @@
-# PulsePM (`pms`)
+# PulsePM (`pms`) — `v0.2.0`
 
-**A lightweight, local-first Personal Life Organizer, Hybrid Agile/Kanban Workspace, Master's Thesis Hub, and Multi-Agent MCP Server — compiled into a single ~4.8 MB native binary.**
+**A lightweight, local-first Personal Life Organizer, Hybrid Agile/Kanban Workspace, Master's Thesis Hub, Customize Studio, and Multi-Agent MCP Server — compiled into a single ~4.8 MB native binary.**
 
+[![CI](https://github.com/LaithAltawil/PulsePM/actions/workflows/ci.yml/badge.svg)](https://github.com/LaithAltawil/PulsePM/actions/workflows/ci.yml)
 [![Rust](https://img.shields.io/badge/Rust-Axum_%2B_Tokio-orange?logo=rust)](https://www.rust-lang.org/)
 [![SQLite WAL](https://img.shields.io/badge/SQLite-Bundled_WAL-003B57?logo=sqlite)](https://www.sqlite.org/)
 [![Zero-Build PWA](https://img.shields.io/badge/Frontend-Zero--Build_PWA-5A0FC8)](web/manifest.json)
@@ -27,13 +28,21 @@ Measured on Windows x64 (`pms.exe serve --port 4310`, release build with embedde
 
 ## Features
 
+### Customize Studio & Calm Minimalist UI (`v0.2.0`)
+- **Calm Minimalist UI (5 Themes + Density)**: Switch cleanly between `minimal-dark`, `paper-light`, `sand-light`, `nord`, and `high-contrast` with a custom accent color picker and `comfortable` / `compact` density modes.
+- **No-Code Module Builder (4 Lenses)**: Create custom modules with typed fields (`text`, `number`, `url`, `date`, `select`, `textarea`), custom status workflows, and 4 built-in visual lenses (**Table**, **Cards**, **Board**, **Checklist**).
+- **Custom Spaces**: Organize beyond `Dev`, `Academic`, and `Life`—create, reorder, recolor, and safely delete custom Spaces (projects are reassigned cleanly, never lost).
+- **Composable Widgets & Setup Packs**: Toggle and reorder Today & Home dashboard widgets, and export/import portable JSON Setup Packs across machines.
+- **Drop-In Local Plugins**: Extend PulsePM with zero Rust recompilation by dropping `manifest.json` + `module.js` (and optional `theme.css`) into `~/.pms/plugins/<id>/`.
+
 ### Personal Life Organizer
 - **Today Focus & Top-3 MITs**: Daily cockpit highlighting Most Important Tasks, overdue/due-today items, active sprints, and habit check-ins.
+- **Recurring Tasks**: Schedule `daily`, `weekdays`, `weekly`, or `monthly` tasks—completing one automatically spawns the next occurrence with an updated due date and reset checklist.
 - **Quick-Capture Inbox**: Instant capture from desktop, mobile, or MCP agents with 1-click triage and promotion into project tasks.
 - **Weekly Review**: Automated 7-day digest summarizing completed tasks, logged experiments, habit consistency, and upcoming deadlines.
 - **Habits (14-Day Streak Grid)**: Track daily/weekly routines with streak counters and visual heatmaps.
 - **Goals & OKRs + Markdown Notes**: Hierarchical objectives, key results, and rich project/personal Markdown notes.
-- **Domain Spaces (`Dev` / `Uni` / `Life`)**: Separate engineering work, university research, and personal life cleanly in one workspace.
+- **Custom & Default Spaces (`Dev` / `Academic` / `Life` + Custom)**: Separate engineering work, university research, personal life, and custom domains cleanly in one workspace.
 - **Mobile-Ready PWA**: Installable on iOS/Android with a responsive mobile bottom navigation bar and live SSE sync.
 
 ### Hybrid Agile Scrum + Lean Kanban
@@ -132,8 +141,11 @@ Install `pms.exe` to `~/.pms/bin/`, generate locked `~/.pms/secrets.env`, and re
 ## Documentation
 
 - **[ARCHITECTURE.md](ARCHITECTURE.md)** — Repository map, data contracts, REST routes, and frontend module architecture.
+- **[docs/plugins.md](docs/plugins.md)** — Drop-in local plugins guide (`manifest.json` + `module.js` + optional `theme.css`) with a copy-paste working example.
 - **[docs/mcp-setup.md](docs/mcp-setup.md)** — Copy-paste MCP configs for Claude Code, OpenAI Codex, Antigravity, remote HTTPS `/mcp`, and all 15 tools.
 - **[docs/home-pc-hosting.md](docs/home-pc-hosting.md)** — 24/7 Home-PC hosting, `install-home-pc.ps1`, WireGuard/Tailscale/Caddy/`cloudflared`, `secrets.env`, and backup/restore guide.
+- **[CHANGELOG.md](CHANGELOG.md)** — Release history (`v0.1.0`, `v0.2.0`).
+- **[CONTRIBUTING.md](CONTRIBUTING.md)** — Local development (`PMS_DEV_WEB=1`), testing, built-in vs. drop-in plugins, and PR guidelines.
 
 ## License
 

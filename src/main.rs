@@ -24,6 +24,10 @@ struct Cli {
     #[arg(long = "backup-dir", env = "PMS_BACKUP_DIR", global = true)]
     backup_dir: Option<PathBuf>,
 
+    /// Override directory for drop-in UI/module plugins (defaults to ~/.pms/plugins or PMS_PLUGINS_DIR)
+    #[arg(long = "plugins-dir", env = "PMS_PLUGINS_DIR", global = true)]
+    plugins_dir: Option<PathBuf>,
+
     #[command(subcommand)]
     command: Commands,
 }
@@ -190,6 +194,7 @@ async fn main() -> Result<()> {
                 mcp_token,
                 app_password,
                 trust_proxy,
+                cli.plugins_dir,
             )
             .await?;
         }

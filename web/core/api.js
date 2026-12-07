@@ -276,4 +276,44 @@ export const api = {
   getProjectMetrics(projectId) {
     return request(`/api/projects/${encodeURIComponent(projectId)}/metrics`);
   },
+
+  listSpaces() {
+    return request('/api/spaces');
+  },
+
+  saveSpace(body) {
+    return request('/api/spaces', { method: 'POST', body });
+  },
+
+  deleteSpace(id) {
+    return request(`/api/spaces/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  },
+
+  saveModule(body) {
+    return request('/api/modules', { method: 'POST', body });
+  },
+
+  deleteModule(id) {
+    return request(`/api/modules/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  },
+
+  getSettings() {
+    return request('/api/settings');
+  },
+
+  saveSettings(body) {
+    return request('/api/settings', { method: 'PUT', body });
+  },
+
+  exportSetupUrl() {
+    return '/api/setup/export';
+  },
+
+  importSetup(pack) {
+    return request('/api/setup/import', { method: 'POST', body: pack });
+  },
+
+  listPlugins() {
+    return request('/api/plugins');
+  },
 };

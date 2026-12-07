@@ -7,6 +7,7 @@ const SHORTCUT_ITEMS = [
   { keys: ['G', 'T'], desc: 'Go to Today (Focus, Habits & Inbox)' },
   { keys: ['G', 'P'], desc: 'Go to Projects (Mission Control)' },
   { keys: ['G', 'R'], desc: 'Go to Weekly Review' },
+  { keys: ['G', 'C'], desc: 'Go to Customize Studio' },
   { keys: ['G', 'H'], desc: 'Go to Projects (Home)' },
   { keys: ['1', '–', '6'], desc: 'Switch project module tabs' },
   { keys: ['C'], desc: 'Quick-create a new task' },
@@ -168,6 +169,10 @@ export function initShortcuts({ navigate, store, openQuickCaptureModal } = {}) {
       }
       if (key === 'r') {
         go('/review');
+        return;
+      }
+      if (key === 'c') {
+        go('/customize');
         return;
       }
     }

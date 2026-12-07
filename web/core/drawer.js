@@ -79,6 +79,7 @@ function normalizeTask(task) {
   return {
     ...task,
     is_focus: Boolean(task?.is_focus),
+    recurrence: task?.recurrence || null,
     tags: Array.isArray(task?.tags) ? [...task.tags] : [],
     checklist: Array.isArray(task?.checklist)
       ? task.checklist.map((item) => ({
@@ -310,6 +311,17 @@ export async function openTaskDrawer(task, ctx = {}) {
                 data-drawer-field="due_date"
                 value="${escapeHtml(dueValue)}"
               />
+            </label>
+
+            <label class="field">
+              <span class="field-label">Recurrence</span>
+              <select class="select" name="recurrence" data-drawer-field="recurrence">
+                <option value=""${!currentTask.recurrence ? ' selected' : ''}>None</option>
+                <option value="daily"${currentTask.recurrence === 'daily' ? ' selected' : ''}>Daily</option>
+                <option value="weekdays"${currentTask.recurrence === 'weekdays' ? ' selected' : ''}>Weekdays (Mon–Fri)</option>
+                <option value="weekly"${currentTask.recurrence === 'weekly' ? ' selected' : ''}>Weekly</option>
+                <option value="monthly"${currentTask.recurrence === 'monthly' ? ' selected' : ''}>Monthly</option>
+              </select>
             </label>
 
             <label class="field">
@@ -591,6 +603,7 @@ export async function openTaskDrawer(task, ctx = {}) {
     const sprintRaw = backdrop.querySelector('[data-drawer-field="sprint_id"]')?.value || '';
     const assigneeRaw = backdrop.querySelector('[data-drawer-field="assignee"]')?.value.trim() || '';
     const dueRaw = backdrop.querySelector('[data-drawer-field="due_date"]')?.value.trim() || '';
+    const recurrenceRaw = backdrop.querySelector('[data-drawer-field="recurrence"]')?.value || '';
     const tagsRaw = backdrop.querySelector('[data-drawer-field="tags"]')?.value || '';
     const blockedRaw = blockedInputEl?.value.trim() || '';
 
@@ -608,6 +621,7 @@ export async function openTaskDrawer(task, ctx = {}) {
       story_points: selectedStoryPoints,
       assignee: assigneeRaw || null,
       due_date: dueRaw || null,
+      recurrence: recurrenceRaw || null,
       tags,
       blocked_reason: blockedRaw || null,
     };

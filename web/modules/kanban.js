@@ -100,6 +100,51 @@ function injectKanbanFallbackStyles() {
       background: color-mix(in srgb, var(--danger, #ef4444) 10%, transparent);
     }
     :where(.kanban-card) { cursor: pointer; }
+    :where(.kanban-card-title) { font-weight: 600; font-size: 0.92rem; line-height: 1.4; color: var(--text, #e6edf3); }
+    :where(.recurrence-badge) {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-size: 0.72rem;
+      font-weight: 500;
+      color: var(--text-muted, #8b949e);
+      border: 1px solid var(--border, #2d333b);
+      background: transparent;
+      white-space: nowrap;
+      cursor: default;
+    }
+    :where(.task-card-actions) {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.25rem;
+      transition: opacity 0.15s ease;
+    }
+    :where(.kanban-delete-btn) {
+      color: var(--text-faint, #67748b);
+      padding: 2px 6px;
+      min-height: 26px;
+      line-height: 1;
+    }
+    :where(.kanban-delete-btn:hover) {
+      color: var(--danger, #ef4444);
+      background: var(--danger-bg, rgba(239, 68, 68, 0.12));
+    }
+    :where(.kanban-move-select) {
+      width: auto;
+      padding: 0.18rem 0.4rem;
+      font-size: 0.74rem;
+      color: var(--text-muted, #8b949e);
+    }
+    @media (hover: hover) and (pointer: fine) {
+      :where(.kanban-card .task-card-actions) { opacity: 0; }
+      :where(.kanban-card:hover .task-card-actions),
+      :where(.kanban-card:focus-within .task-card-actions) { opacity: 1; }
+    }
+    @media (hover: none), (pointer: coarse), (max-width: 768px) {
+      :where(.kanban-card .task-card-actions) { opacity: 1; }
+    }
     :where(.kanban-card.blocked-card) {
       border-color: color-mix(in srgb, var(--danger, #ef4444) 65%, var(--border, #2d333b));
       background: color-mix(in srgb, var(--danger, #ef4444) 5%, var(--surface, #161b22));
@@ -424,6 +469,7 @@ export async function render(container, ctx) {
       boardScope === 'all' && task.sprint_id
         ? sprints.find((s) => s.id === task.sprint_id)?.name || ''
         : '';
+    const recurrenceText = String(task.recurrence || '').trim();
 
     return `
       <article
@@ -435,6 +481,11 @@ export async function render(container, ctx) {
           <div style="display:flex;flex-wrap:wrap;align-items:center;gap:0.35rem;">
             <span class="badge priority-${escapeHtml(task.priority || 'medium')}">${escapeHtml(formatLabel(task.priority || 'medium'))}</span>
             ${
+              recurrenceText
+                ? `<span class="recurrence-badge" title="Recurring: ${escapeHtml(recurrenceText)}">&#8635; ${escapeHtml(recurrenceText.toLowerCase())}</span>`
+                : ''
+            }
+            ${
               hasPoints
                 ? `<span class="pill points-pill" title="Story points">${escapeHtml(task.story_points)} pts</span>`
                 : ''
@@ -445,7 +496,7 @@ export async function render(container, ctx) {
                 : ''
             }
           </div>
-          <div style="display:flex;align-items:center;gap:0.3rem;flex-shrink:0;">
+          <div style="display:flex;align-items:center;gap:0.25rem;flex-shrink:0;">
             <button
               type="button"
               class="star-btn${task.is_focus ? ' active' : ''}"
@@ -454,7 +505,16 @@ export async function render(container, ctx) {
               aria-pressed="${task.is_focus ? 'true' : 'false'}"
               title="${task.is_focus ? "Remove from Today's Focus" : "Pin to Today's Focus"}"
             >&#9733;</button>
-            <button type="button" class="btn btn-sm btn-danger" data-action="delete-task" data-id="${escapeHtml(task.id)}" title="Delete task">&times;</button>
+            <span class="task-card-actions">
+              <button
+                type="button"
+                class="btn btn-sm btn-ghost kanban-delete-btn"
+                data-action="delete-task"
+                data-id="${escapeHtml(task.id)}"
+                aria-label="Delete task"
+                title="Delete task"
+              >&times;</button>
+            </span>
           </div>
         </div>
 
@@ -464,13 +524,13 @@ export async function render(container, ctx) {
             : ''
         }
 
-        <div style="font-weight:600;line-height:1.35;">
+        <div class="kanban-card-title">
           ${escapeHtml(task.title)}
         </div>
 
         ${
           task.description
-            ? `<div style="font-size:0.83rem;opacity:0.82;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;">${escapeHtml(task.description)}</div>`
+            ? `<div style="font-size:0.81rem;color:var(--text-muted, #8b949e);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;">${escapeHtml(task.description)}</div>`
             : ''
         }
 
@@ -485,7 +545,7 @@ export async function render(container, ctx) {
 
         ${
           task.claimed_by_agent
-            ? `<div style="display:flex;align-items:center;justify-content:space-between;gap:0.4rem;padding:0.35rem 0.5rem;border-radius:6px;background:rgba(99,102,241,0.12);border:1px solid rgba(99,102,241,0.3);font-size:0.78rem;">
+            ? `<div style="display:flex;align-items:center;justify-content:space-between;gap:0.4rem;padding:0.35rem 0.5rem;border-radius:6px;background:rgba(99,102,241,0.1);border:1px solid rgba(99,102,241,0.24);font-size:0.78rem;">
                 <span title="${task.claimed_at ? `Claimed ${escapeHtml(formatDate(task.claimed_at))}` : ''}">
                   <strong>Agent:</strong> ${escapeHtml(task.claimed_by_agent)}
                   ${task.claimed_at ? `<span style="opacity:0.75;">(${escapeHtml(formatRelative(task.claimed_at))})</span>` : ''}
@@ -495,7 +555,7 @@ export async function render(container, ctx) {
             : ''
         }
 
-        <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:0.4rem;font-size:0.78rem;opacity:0.88;">
+        <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:0.4rem;font-size:0.78rem;color:var(--text-muted, #8b949e);">
           <div style="display:flex;flex-wrap:wrap;gap:0.45rem;align-items:center;">
             ${task.assignee ? `<span>@${escapeHtml(task.assignee)}</span>` : ''}
             ${
@@ -504,20 +564,21 @@ export async function render(container, ctx) {
                 : ''
             }
           </div>
-          <select
-            class="select"
-            data-action="move-task"
-            data-id="${escapeHtml(task.id)}"
-            aria-label="Move task column"
-            style="width:auto;padding:0.2rem 0.4rem;font-size:0.76rem;"
-          >
-            ${columns
-              .map(
-                (col) =>
-                  `<option value="${escapeHtml(col)}" ${col === task.status ? 'selected' : ''}>${escapeHtml(formatLabel(col))}</option>`
-              )
-              .join('')}
-          </select>
+          <div class="task-card-actions">
+            <select
+              class="select kanban-move-select"
+              data-action="move-task"
+              data-id="${escapeHtml(task.id)}"
+              aria-label="Move task column"
+            >
+              ${columns
+                .map(
+                  (col) =>
+                    `<option value="${escapeHtml(col)}" ${col === task.status ? 'selected' : ''}>${escapeHtml(formatLabel(col))}</option>`
+                )
+                .join('')}
+            </select>
+          </div>
         </div>
       </article>
     `;
@@ -678,6 +739,16 @@ export async function render(container, ctx) {
                 <label class="field-label">Due Date</label>
                 <input class="input" type="date" name="due_date" />
               </div>
+              <div class="field">
+                <label class="field-label">Recurrence</label>
+                <select class="select" name="recurrence">
+                  <option value="">None</option>
+                  <option value="daily">Daily</option>
+                  <option value="weekdays">Weekdays</option>
+                  <option value="weekly">Weekly</option>
+                  <option value="monthly">Monthly</option>
+                </select>
+              </div>
               <div class="field" style="grid-column:1 / -1;">
                 <label class="field-label">Blocked Reason</label>
                 <input class="input" name="blocked_reason" placeholder="Leave empty unless blocked" />
@@ -730,6 +801,7 @@ export async function render(container, ctx) {
       const pointsRaw = String(fd.get('story_points') || '').trim();
       const assigneeRaw = String(fd.get('assignee') || '').trim();
       const dueRaw = String(fd.get('due_date') || '').trim();
+      const recurrenceRaw = String(fd.get('recurrence') || '').trim();
       const blockedRaw = String(fd.get('blocked_reason') || '').trim();
       const tags = String(fd.get('tags') || '')
         .split(',')
@@ -750,6 +822,7 @@ export async function render(container, ctx) {
           story_points: pointsRaw !== '' ? Number(pointsRaw) : null,
           assignee: assigneeRaw || null,
           due_date: dueRaw || null,
+          recurrence: recurrenceRaw || null,
           blocked_reason: blockedRaw || null,
           tags,
         });

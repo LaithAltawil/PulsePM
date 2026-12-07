@@ -11,18 +11,18 @@ use tokio::sync::broadcast;
 use crate::db::repo::RepoError;
 use crate::db::{now_iso, Database};
 use crate::models::{
-    is_valid_domain, AgentHeartbeatInput, AgentState, ChecklistItem, ClaimTaskInput,
-    CompleteSprintInput, CreateInboxItemInput, CreateLogInput, CreateMilestoneInput,
-    CreateProjectInput, CreateSprintInput, CreateTaskInput, EventPayload, LogKind, Priority,
-    Project, ProjectLifecycle, PromoteInboxInput, UpdateInboxItemInput, UpdateMilestoneInput,
-    UpdateProjectInput, UpdateSprintInput, UpdateTaskInput, UpsertModuleItemInput,
-    UpsertWeeklyReviewInput,
+    is_valid_domain, is_valid_recurrence, AgentHeartbeatInput, AgentState, ChecklistItem,
+    ClaimTaskInput, CompleteSprintInput, CreateInboxItemInput, CreateLogInput,
+    CreateMilestoneInput, CreateProjectInput, CreateSprintInput, CreateTaskInput, EventPayload,
+    LogKind, Priority, Project, ProjectLifecycle, PromoteInboxInput, UpdateInboxItemInput,
+    UpdateMilestoneInput, UpdateProjectInput, UpdateSprintInput, UpdateTaskInput,
+    UpsertModuleItemInput, UpsertWeeklyReviewInput,
 };
 use crate::modules::ModuleRegistry;
 
 const PROTOCOL_VERSION: &str = "2025-03-26";
 const SERVER_NAME: &str = "pms-mcp";
-const SERVER_VERSION: &str = "0.1.0";
+const SERVER_VERSION: &str = "0.2.0";
 const SERVER_INSTRUCTIONS: &str = "Personal & multi-agent PM dashboard (dev + thesis/research + life). Call get_project_context before starting work, claim_task to avoid collisions with other agents, agent_heartbeat to report live status, add_log for decisions/handoffs, manage_milestones for deadlines, manage_sprints for agile sprints/metrics, and manage_life for Today, inbox, habits, and weekly reviews.";
 
 #[derive(Clone)]
@@ -389,6 +389,15 @@ impl McpServer {
         let blocked_reason = opt_str_nonempty(args, "blocked_reason")?;
         let checklist = opt_checklist(args, "checklist")?;
         let is_focus = opt_bool(args, "is_focus")?;
+        let recurrence = opt_str_nonempty(args, "recurrence")?;
+        if let Some(ref rec) = recurrence {
+            if !is_valid_recurrence(rec) {
+                return Err(format!(
+                    "Invalid recurrence '{}'. Expected: daily, weekdays, weekly, monthly",
+                    rec
+                ));
+            }
+        }
 
         let task = self
             .db
@@ -408,6 +417,7 @@ impl McpServer {
                 blocked_reason,
                 checklist,
                 is_focus,
+                recurrence,
             })
             .map_err(|e| e.to_string())?;
 
@@ -461,6 +471,23 @@ impl McpServer {
         let blocked_reason = opt_nullable_str(args, "blocked_reason")?;
         let checklist = opt_checklist(args, "checklist")?;
         let is_focus = opt_bool(args, "is_focus")?;
+        let recurrence = match opt_nullable_str(args, "recurrence")? {
+            None => None,
+            Some(None) => Some(None),
+            Some(Some(s)) => {
+                let trimmed = s.trim();
+                if trimmed.is_empty() {
+                    Some(None)
+                } else if !is_valid_recurrence(trimmed) {
+                    return Err(format!(
+                        "Invalid recurrence '{}'. Expected: daily, weekdays, weekly, monthly, or null",
+                        trimmed
+                    ));
+                } else {
+                    Some(Some(trimmed.to_string()))
+                }
+            }
+        };
 
         let task = self
             .db
@@ -482,6 +509,7 @@ impl McpServer {
                     blocked_reason,
                     checklist,
                     is_focus,
+                    recurrence,
                 },
             )
             .map_err(|e| e.to_string())?;
@@ -664,9 +692,18 @@ impl McpServer {
         let raw_status = opt_str_nonempty(args, "status")?;
         let raw_data = args.get("data").cloned().unwrap_or(Value::Null);
 
+        let effective_status = match raw_status {
+            Some(s) => Some(s),
+            None => self
+                .db
+                .get_module(&module_id)
+                .map_err(|e| e.to_string())?
+                .and_then(|m| m.statuses.into_iter().next()),
+        };
+
         let (norm_status, norm_data) = self
             .registry
-            .normalize_item(&module_id, raw_status, raw_data);
+            .normalize_item(&module_id, effective_status, raw_data);
 
         let item = self
             .db
@@ -1803,6 +1840,11 @@ fn tool_definitions() -> Value {
                     "is_focus": {
                         "type": "boolean",
                         "description": "Mark task as part of Today's focus list."
+                    },
+                    "recurrence": {
+                        "type": ["string", "null"],
+                        "enum": ["daily", "weekdays", "weekly", "monthly", null],
+                        "description": "Optional recurrence schedule (daily, weekdays, weekly, monthly, or null)."
                     }
                 },
                 "required": ["project", "title"]
@@ -1876,6 +1918,11 @@ fn tool_definitions() -> Value {
                     "is_focus": {
                         "type": "boolean",
                         "description": "Set or clear Today's focus flag on this task."
+                    },
+                    "recurrence": {
+                        "type": ["string", "null"],
+                        "enum": ["daily", "weekdays", "weekly", "monthly", null],
+                        "description": "Recurrence schedule (daily, weekdays, weekly, monthly, or pass null to clear)."
                     }
                 },
                 "required": ["task_id"]

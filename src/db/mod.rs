@@ -6,10 +6,11 @@ use rusqlite::Connection;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use crate::models::{BackupInfo, ProjectTemplate};
+use crate::models::{BackupInfo, ModuleDefinition, ProjectTemplate};
 
 pub const SCHEMA_SQL: &str = include_str!("schema.sql");
 pub const DEFAULT_TEMPLATES_JSON: &str = include_str!("../../config/templates/templates.json");
+pub const DEFAULT_MODULES_JSON: &str = include_str!("../../config/modules/modules.json");
 
 pub struct Database {
     conn: Mutex<Connection>,
@@ -58,6 +59,8 @@ impl Database {
             Self::migrate_columns(&conn)?;
         }
         self.seed_default_templates()?;
+        self.seed_default_spaces()?;
+        self.seed_default_modules()?;
         Ok(())
     }
 
@@ -106,6 +109,7 @@ impl Database {
             ("blocked_reason", "ALTER TABLE tasks ADD COLUMN blocked_reason TEXT"),
             ("checklist_json", "ALTER TABLE tasks ADD COLUMN checklist_json TEXT NOT NULL DEFAULT '[]'"),
             ("is_focus", "ALTER TABLE tasks ADD COLUMN is_focus INTEGER NOT NULL DEFAULT 0"),
+            ("recurrence", "ALTER TABLE tasks ADD COLUMN recurrence TEXT"),
         ];
         for (col, sql) in additions {
             if !task_cols.iter().any(|c| c == col) {
@@ -114,6 +118,88 @@ impl Database {
         }
         conn.execute("CREATE INDEX IF NOT EXISTS idx_tasks_sprint ON tasks(sprint_id)", [])?;
         conn.execute("CREATE INDEX IF NOT EXISTS idx_tasks_focus ON tasks(is_focus)", [])?;
+        Self::migrate_relax_domain_checks(conn)?;
+        Ok(())
+    }
+
+    /// Removes legacy hardcoded `CHECK (domain IN ('dev','academic','life'))` constraints
+    /// so existing databases seamlessly support user-created custom Spaces without losing data.
+    fn migrate_relax_domain_checks(conn: &Connection) -> Result<()> {
+        let proj_sql: Option<String> = conn
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE type='table' AND name='projects'",
+                [],
+                |r| r.get(0),
+            )
+            .ok();
+        if proj_sql
+            .as_deref()
+            .is_some_and(|s| s.contains("CHECK (domain IN"))
+        {
+            conn.execute_batch(
+                "PRAGMA foreign_keys = OFF;
+                 BEGIN IMMEDIATE;
+                 CREATE TABLE projects_v2 (
+                     id TEXT PRIMARY KEY,
+                     slug TEXT NOT NULL UNIQUE,
+                     name TEXT NOT NULL,
+                     description TEXT NOT NULL DEFAULT '',
+                     lifecycle TEXT NOT NULL DEFAULT 'active' CHECK (lifecycle IN ('active', 'sidelined', 'completed', 'archived')),
+                     domain TEXT NOT NULL DEFAULT 'dev',
+                     template_id TEXT NOT NULL DEFAULT 'dev',
+                     enabled_modules TEXT NOT NULL DEFAULT '[\"kanban\",\"sprints\",\"timeline\",\"git_links\"]',
+                     columns_json TEXT NOT NULL DEFAULT '[\"backlog\",\"todo\",\"in_progress\",\"in_review\",\"done\"]',
+                     wip_limits_json TEXT NOT NULL DEFAULT '{\"in_progress\":3,\"in_review\":3}',
+                     repo_path TEXT,
+                     resume_summary TEXT NOT NULL DEFAULT '',
+                     custom_fields TEXT NOT NULL DEFAULT '{}',
+                     created_at TEXT NOT NULL,
+                     updated_at TEXT NOT NULL
+                 );
+                 INSERT INTO projects_v2 (id, slug, name, description, lifecycle, domain, template_id, enabled_modules, columns_json, wip_limits_json, repo_path, resume_summary, custom_fields, created_at, updated_at)
+                 SELECT id, slug, name, description, lifecycle, domain, template_id, enabled_modules, columns_json, wip_limits_json, repo_path, resume_summary, custom_fields, created_at, updated_at FROM projects;
+                 DROP TABLE projects;
+                 ALTER TABLE projects_v2 RENAME TO projects;
+                 CREATE INDEX IF NOT EXISTS idx_projects_lifecycle ON projects(lifecycle);
+                 CREATE INDEX IF NOT EXISTS idx_projects_slug ON projects(slug);
+                 COMMIT;
+                 PRAGMA foreign_keys = ON;",
+            )?;
+        }
+
+        let inbox_sql: Option<String> = conn
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE type='table' AND name='inbox_items'",
+                [],
+                |r| r.get(0),
+            )
+            .ok();
+        if inbox_sql
+            .as_deref()
+            .is_some_and(|s| s.contains("CHECK (domain IN"))
+        {
+            conn.execute_batch(
+                "PRAGMA foreign_keys = OFF;
+                 BEGIN IMMEDIATE;
+                 CREATE TABLE inbox_items_v2 (
+                     id TEXT PRIMARY KEY,
+                     title TEXT NOT NULL,
+                     notes TEXT NOT NULL DEFAULT '',
+                     domain TEXT NOT NULL DEFAULT 'life',
+                     status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'promoted', 'archived')),
+                     promoted_task_id TEXT REFERENCES tasks(id) ON DELETE SET NULL,
+                     created_at TEXT NOT NULL,
+                     updated_at TEXT NOT NULL
+                 );
+                 INSERT INTO inbox_items_v2 (id, title, notes, domain, status, promoted_task_id, created_at, updated_at)
+                 SELECT id, title, notes, domain, status, promoted_task_id, created_at, updated_at FROM inbox_items;
+                 DROP TABLE inbox_items;
+                 ALTER TABLE inbox_items_v2 RENAME TO inbox_items;
+                 CREATE INDEX IF NOT EXISTS idx_inbox_status ON inbox_items(status, created_at DESC);
+                 COMMIT;
+                 PRAGMA foreign_keys = ON;",
+            )?;
+        }
         Ok(())
     }
 
@@ -250,6 +336,57 @@ impl Database {
                         default_modules,
                         columns_json,
                         schema_json,
+                        now,
+                        now
+                    ],
+                )?;
+            }
+            Ok(())
+        })
+    }
+
+    fn seed_default_spaces(&self) -> Result<()> {
+        let now = now_iso();
+        let defaults = [
+            ("dev", "Engineering", "⌘", "#6366f1", 0i32),
+            ("academic", "Academic", "◎", "#0ea5e9", 1i32),
+            ("life", "Life", "✦", "#10b981", 2i32),
+        ];
+        self.with_conn(|conn| {
+            let count: i64 = conn.query_row("SELECT COUNT(*) FROM spaces", [], |r| r.get(0))?;
+            if count == 0 {
+                for (id, name, icon, color, pos) in defaults {
+                    conn.execute(
+                        "INSERT OR IGNORE INTO spaces (id, name, icon, color, position, created_at, updated_at)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                        rusqlite::params![id, name, icon, color, pos, now, now],
+                    )?;
+                }
+            }
+            Ok(())
+        })
+    }
+
+    fn seed_default_modules(&self) -> Result<()> {
+        let modules: Vec<ModuleDefinition> = serde_json::from_str(DEFAULT_MODULES_JSON)?;
+        let now = now_iso();
+        self.with_conn(|conn| {
+            for m in modules {
+                let statuses_json = serde_json::to_string(&m.statuses)?;
+                let fields_json = serde_json::to_string(&m.fields)?;
+                conn.execute(
+                    "INSERT OR IGNORE INTO custom_modules
+                     (id, name, category, description, storage, renderer, statuses_json, fields_json, is_builtin, created_at, updated_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1, ?9, ?10)",
+                    rusqlite::params![
+                        m.id,
+                        m.name,
+                        m.category,
+                        m.description,
+                        m.storage,
+                        m.renderer,
+                        statuses_json,
+                        fields_json,
                         now,
                         now
                     ],

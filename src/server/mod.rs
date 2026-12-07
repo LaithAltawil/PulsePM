@@ -1,21 +1,22 @@
 pub mod api;
 pub mod auth;
+pub mod plugins;
 
 use anyhow::Result;
 use axum::{
     body::Body,
-    extract::{ConnectInfo, DefaultBodyLimit, Query, Request, State},
+    extract::{ConnectInfo, DefaultBodyLimit, Path, Query, Request, State},
     http::{header, HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri},
     middleware::{self, Next},
     response::{IntoResponse, Response},
-    routing::post,
+    routing::{get, post},
     Json, Router,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::borrow::Cow;
 use std::net::SocketAddr;
-use std::path::Path as FsPath;
+use std::path::{Path as FsPath, PathBuf};
 use std::sync::Arc;
 use tokio::sync::broadcast;
 
@@ -37,6 +38,7 @@ pub struct AppState {
     pub app_password: Option<String>,
     pub trust_proxy: bool,
     pub login_limiter: Arc<auth::LoginRateLimiter>,
+    pub plugins_dir: PathBuf,
 }
 
 impl AppState {
@@ -79,7 +81,15 @@ impl AppState {
             app_password: cleaned_pass,
             trust_proxy,
             login_limiter: Arc::new(auth::LoginRateLimiter::new()),
+            plugins_dir: plugins::default_plugins_dir(),
         }
+    }
+
+    pub fn with_plugins_dir(mut self, dir: PathBuf) -> Self {
+        if !dir.as_os_str().is_empty() {
+            self.plugins_dir = dir;
+        }
+        self
     }
 
     pub fn emit(
@@ -102,6 +112,7 @@ impl AppState {
 pub fn build_router(state: AppState) -> Router {
     let local_routes = Router::new()
         .nest("/api", api::router())
+        .route("/plugins/{id}/{file}", get(serve_plugin_asset))
         .fallback(static_handler)
         .layer(middleware::from_fn_with_state(
             state.clone(),
@@ -129,6 +140,7 @@ pub async fn run_server(
     mcp_token: Option<String>,
     app_password: Option<String>,
     trust_proxy: bool,
+    plugins_dir: Option<PathBuf>,
 ) -> Result<()> {
     let addr = format!("{}:{}", host, port);
     let listener = tokio::net::TcpListener::bind(&addr).await?;
@@ -164,13 +176,18 @@ pub async fn run_server(
     }
 
     spawn_daily_backup_task(db.clone());
-    let app = build_router(AppState::with_config(
+    let mut state = AppState::with_config(
         db.clone(),
         registry,
         mcp_token,
         app_password,
         trust_proxy,
-    ));
+    );
+    if let Some(dir) = plugins_dir {
+        state = state.with_plugins_dir(dir);
+    }
+    tracing::info!("Plugins directory: {}", state.plugins_dir.display());
+    let app = build_router(state);
     axum::serve(
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),
@@ -299,7 +316,10 @@ fn is_protected_api_path(path: &str) -> bool {
     ) {
         return false;
     }
-    path == "/api" || path.starts_with("/api/")
+    path == "/api"
+        || path.starts_with("/api/")
+        || path == "/plugins"
+        || path.starts_with("/plugins/")
 }
 
 async fn security_headers(req: Request, next: Next) -> Response {
@@ -485,12 +505,55 @@ fn bytes_response(status: StatusCode, content_type: &str, data: Cow<'static, [u8
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
+async fn serve_plugin_asset(
+    State(state): State<AppState>,
+    Path((id, file)): Path<(String, String)>,
+) -> Response {
+    if !plugins::is_safe_plugin_id(&id) || !plugins::is_safe_plugin_file(&file) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "Invalid plugin asset path" })),
+        )
+            .into_response();
+    }
+
+    let Some(asset_path) = plugins::resolve_plugin_asset(&state.plugins_dir, &id, &file) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "Plugin asset not found" })),
+        )
+            .into_response();
+    };
+
+    let Ok(bytes) = tokio::fs::read(&asset_path).await else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "Plugin asset not found" })),
+        )
+            .into_response();
+    };
+
+    let content_type = if file.ends_with(".js") {
+        "application/javascript; charset=utf-8"
+    } else if file.ends_with(".css") {
+        "text/css; charset=utf-8"
+    } else if file.ends_with(".json") {
+        "application/json"
+    } else {
+        "application/octet-stream"
+    };
+
+    bytes_response(StatusCode::OK, content_type, Cow::Owned(bytes))
+}
+
 async fn static_handler(uri: Uri) -> Response {
     let raw_path = uri.path();
     if raw_path == "/api"
         || raw_path.starts_with("/api/")
         || raw_path == "/mcp"
         || raw_path.starts_with("/mcp/")
+        || raw_path == "/plugins"
+        || raw_path.starts_with("/plugins/")
     {
         return (
             StatusCode::NOT_FOUND,

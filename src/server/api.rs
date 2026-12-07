@@ -20,9 +20,9 @@ use crate::db::Database;
 use crate::models::{
     AgentHeartbeatInput, ClaimTaskInput, CompleteSprintInput, CreateInboxItemInput, CreateLogInput,
     CreateMilestoneInput, CreateProjectInput, CreateSprintInput, CreateTaskInput, EventPayload,
-    ProjectTemplate, PromoteInboxInput, UpdateInboxItemInput, UpdateMilestoneInput,
-    UpdateProjectInput, UpdateSprintInput, UpdateTaskInput, UpsertModuleItemInput,
-    UpsertWeeklyReviewInput,
+    ProjectTemplate, PromoteInboxInput, SetupPack, UpdateInboxItemInput, UpdateMilestoneInput,
+    UpdateProjectInput, UpdateSprintInput, UpdateTaskInput, UpsertModuleInput,
+    UpsertModuleItemInput, UpsertSpaceInput, UpsertWeeklyReviewInput, UserPreferences,
 };
 use crate::server::{auth, AppState};
 
@@ -94,7 +94,14 @@ pub fn router() -> Router<AppState> {
         )
         .route("/reviews/current", get(get_current_weekly_review))
         .route("/dashboard", get(get_dashboard))
-        .route("/modules", get(list_modules))
+        .route("/spaces", get(list_spaces).post(upsert_space))
+        .route("/spaces/{id}", delete(delete_space))
+        .route("/modules", get(list_modules).post(upsert_module))
+        .route("/modules/{id}", delete(delete_module))
+        .route("/settings", get(get_settings).put(save_settings))
+        .route("/setup/export", get(export_setup))
+        .route("/setup/import", post(import_setup))
+        .route("/plugins", get(list_plugins))
         .route("/templates", get(list_templates).post(upsert_template))
         .route("/projects", get(list_projects).post(create_project))
         .route("/projects/import", post(import_project))
@@ -341,8 +348,101 @@ async fn get_dashboard(State(state): State<AppState>) -> ApiResult<impl IntoResp
     Ok(Json(summary))
 }
 
-async fn list_modules(State(state): State<AppState>) -> impl IntoResponse {
-    Json(state.registry.list().to_vec())
+async fn list_spaces(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {
+    let spaces = state.db.list_spaces()?;
+    Ok(Json(spaces))
+}
+
+async fn upsert_space(
+    State(state): State<AppState>,
+    Json(body): Json<UpsertSpaceInput>,
+) -> ApiResult<impl IntoResponse> {
+    let space = state.db.upsert_space(body)?;
+    state.emit("space.updated", None, Some(space.id.clone()), "web");
+    Ok((StatusCode::CREATED, Json(space)))
+}
+
+async fn delete_space(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<impl IntoResponse> {
+    let deleted = state.db.delete_space(&id)?;
+    if !deleted {
+        return Err(ApiError::NotFound(format!("Space not found: {}", id)));
+    }
+    state.emit("space.deleted", None, Some(id.clone()), "web");
+    Ok(Json(json!({ "deleted": true, "id": id })))
+}
+
+async fn list_modules(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {
+    let modules = state.db.list_modules()?;
+    Ok(Json(modules))
+}
+
+async fn upsert_module(
+    State(state): State<AppState>,
+    Json(body): Json<UpsertModuleInput>,
+) -> ApiResult<impl IntoResponse> {
+    let module = state.db.upsert_module(body)?;
+    state.emit("module.updated", None, Some(module.id.clone()), "web");
+    Ok((StatusCode::CREATED, Json(module)))
+}
+
+async fn delete_module(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<impl IntoResponse> {
+    let deleted = state.db.delete_module(&id)?;
+    if !deleted {
+        return Err(ApiError::NotFound(format!("Module not found: {}", id)));
+    }
+    state.emit("module.deleted", None, Some(id.clone()), "web");
+    Ok(Json(json!({ "deleted": true, "id": id })))
+}
+
+async fn get_settings(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {
+    let prefs = state.db.get_preferences()?;
+    Ok(Json(prefs))
+}
+
+async fn save_settings(
+    State(state): State<AppState>,
+    Json(body): Json<UserPreferences>,
+) -> ApiResult<impl IntoResponse> {
+    let prefs = state.db.save_preferences(body)?;
+    state.emit("settings.updated", None, None, "web");
+    Ok(Json(prefs))
+}
+
+async fn export_setup(State(state): State<AppState>) -> ApiResult<Response> {
+    let pack = state.db.export_setup_pack()?;
+    let body = serde_json::to_string_pretty(&pack)
+        .map_err(|e| ApiError::Internal(format!("Failed to serialize setup pack: {}", e)))?;
+    Ok((
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, "application/json".to_string()),
+            (
+                header::CONTENT_DISPOSITION,
+                "attachment; filename=\"pulsepm-setup.json\"".to_string(),
+            ),
+        ],
+        body,
+    )
+        .into_response())
+}
+
+async fn import_setup(
+    State(state): State<AppState>,
+    Json(body): Json<SetupPack>,
+) -> ApiResult<impl IntoResponse> {
+    let imported = state.db.import_setup_pack(body)?;
+    state.emit("setup.imported", None, None, "web");
+    Ok(Json(imported))
+}
+
+async fn list_plugins(State(state): State<AppState>) -> impl IntoResponse {
+    Json(crate::server::plugins::discover_plugins(&state.plugins_dir))
 }
 
 async fn list_templates(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {
@@ -825,10 +925,17 @@ async fn upsert_module_item(
     State(state): State<AppState>,
     Json(mut body): Json<UpsertModuleItemInput>,
 ) -> ApiResult<impl IntoResponse> {
+    let effective_status = match body.status.take().filter(|s| !s.trim().is_empty()) {
+        Some(s) => Some(s),
+        None => state
+            .db
+            .get_module(&body.module_id)?
+            .and_then(|m| m.statuses.into_iter().next()),
+    };
     let (norm_status, norm_data) =
         state
             .registry
-            .normalize_item(&body.module_id, body.status.take(), body.data);
+            .normalize_item(&body.module_id, effective_status, body.data);
     body.status = Some(norm_status);
     body.data = norm_data;
 

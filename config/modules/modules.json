@@ -5,6 +5,7 @@
     "category": "core",
     "description": "Drag-and-drop Agile board with active sprint scoping, WIP limits, story points, inline quick-add, and blocked flags.",
     "storage": "tasks",
+    "renderer": "builtin",
     "statuses": ["backlog", "todo", "in_progress", "in_review", "done"],
     "fields": []
   },
@@ -14,6 +15,7 @@
     "category": "core",
     "description": "Sprint planning, backlog grooming, Fibonacci sizing, burndown & velocity charts, cycle time, and retrospectives.",
     "storage": "sprints",
+    "renderer": "builtin",
     "statuses": ["planned", "active", "completed"],
     "fields": []
   },
@@ -23,6 +25,7 @@
     "category": "core",
     "description": "Releases, academic deadlines, defense dates, and milestone countdowns.",
     "storage": "milestones",
+    "renderer": "builtin",
     "statuses": ["upcoming", "in_progress", "completed", "missed"],
     "fields": []
   },
@@ -32,6 +35,7 @@
     "category": "dev",
     "description": "Tracked repositories, branches, worktrees, pull requests, and build status.",
     "storage": "module_items",
+    "renderer": "builtin",
     "statuses": ["active", "merged", "closed"],
     "fields": [
       { "key": "kind", "label": "Type", "type": "select", "options": ["branch", "pr", "commit", "worktree", "doc"] },
@@ -48,6 +52,7 @@
     "category": "academic",
     "description": "Paper synthesis matrix with reading status, DOI/BibTeX, key findings, and research gaps.",
     "storage": "module_items",
+    "renderer": "builtin",
     "statuses": ["to_read", "skimmed", "deep_read", "synthesized", "cited"],
     "fields": [
       { "key": "authors", "label": "Authors", "type": "text" },
@@ -68,6 +73,7 @@
     "category": "academic",
     "description": "Reproducible trial runs tracking hypotheses, configs, dataset/code versions, and metrics.",
     "storage": "module_items",
+    "renderer": "builtin",
     "statuses": ["planned", "running", "pass", "fail", "inconclusive"],
     "fields": [
       { "key": "hypothesis", "label": "Hypothesis", "type": "textarea" },
@@ -84,6 +90,7 @@
     "category": "academic",
     "description": "Section-by-section writing tracker with word counts, draft stages, and revision status.",
     "storage": "module_items",
+    "renderer": "builtin",
     "statuses": ["outline", "draft", "advisor_review", "revised", "final"],
     "fields": [
       { "key": "section_code", "label": "Chapter / Section", "type": "text" },
@@ -99,6 +106,7 @@
     "category": "academic",
     "description": "Supervisor meeting agendas, requested revisions, sign-offs, and action items.",
     "storage": "module_items",
+    "renderer": "builtin",
     "statuses": ["open", "addressed", "signed_off"],
     "fields": [
       { "key": "meeting_date", "label": "Meeting Date", "type": "date" },
@@ -114,6 +122,7 @@
     "category": "life",
     "description": "Daily and weekly habit tracker with 14-day streak grid, completion rates, and Today view sync.",
     "storage": "module_items",
+    "renderer": "builtin",
     "statuses": ["active", "paused"],
     "fields": [
       { "key": "frequency", "label": "Frequency", "type": "select", "options": ["daily", "weekly"] },
@@ -128,6 +137,7 @@
     "category": "life",
     "description": "Quarterly, semester, and life-horizon goals with key result checklists and progress tracking.",
     "storage": "module_items",
+    "renderer": "builtin",
     "statuses": ["active", "achieved", "paused"],
     "fields": [
       { "key": "horizon", "label": "Horizon", "type": "select", "options": ["quarter", "semester", "year", "life"] },
@@ -142,6 +152,7 @@
     "category": "life",
     "description": "Lightweight Markdown scratchpad, checklists, and personal knowledge notes with live preview.",
     "storage": "module_items",
+    "renderer": "builtin",
     "statuses": ["active", "archived"],
     "fields": [
       { "key": "body", "label": "Markdown Content", "type": "textarea" },

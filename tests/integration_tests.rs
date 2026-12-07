@@ -138,6 +138,7 @@ fn atomic_claim_task_prevents_multi_agent_collisions() {
             blocked_reason: None,
             checklist: None,
             is_focus: None,
+            recurrence: None,
         })
         .unwrap();
 
@@ -1642,6 +1643,425 @@ async fn deployment_trust_proxy_secrets_env_and_backup_download() {
             StatusCode::BAD_REQUEST | StatusCode::NOT_FOUND
         ),
         "expected 400 or 404 for path traversal, got {}",
+        traversal_res.status()
+    );
+}
+
+#[tokio::test]
+async fn v02_spaces_custom_modules_settings_and_setup_pack() {
+    let (db, reg) = setup();
+    let state = AppState::new(db.clone(), reg.clone());
+    let mcp = McpServer::new(db, reg, Some(state.events_tx.clone()), None);
+    let app = build_router(state);
+
+    // 1. Default spaces include dev, academic, and life
+    let (status, spaces_val) = send_json(&app, "GET", "/api/spaces", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let spaces: Vec<Space> = serde_json::from_value(spaces_val).unwrap();
+    assert_eq!(spaces.len(), 3);
+    for expected in ["dev", "academic", "life"] {
+        assert!(
+            spaces.iter().any(|s| s.id == expected),
+            "expected default space '{}' in {:?}",
+            expected,
+            spaces
+        );
+    }
+
+    // 2. Create custom space "fitness"
+    let (status, space_val) = send_json(
+        &app,
+        "POST",
+        "/api/spaces",
+        Some(json!({
+            "id": "fitness",
+            "name": "Fitness",
+            "icon": "⚡",
+            "color": "#f59e0b"
+        })),
+    )
+    .await;
+    assert!(status.is_success());
+    let fitness: Space = serde_json::from_value(space_val).unwrap();
+    assert_eq!(fitness.id, "fitness");
+    assert_eq!(fitness.name, "Fitness");
+
+    // 3. Create project in custom space "fitness" -> 201 Created, domain == "fitness"
+    let (status, proj_val) = send_json(
+        &app,
+        "POST",
+        "/api/projects",
+        Some(json!({
+            "name": "Marathon Prep",
+            "domain": "fitness",
+            "template_id": "life_area"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let project: Project = serde_json::from_value(proj_val).unwrap();
+    assert_eq!(project.domain, "fitness");
+
+    // 4. Delete space "fitness" -> 200 OK, project safely reassigned (not lost)
+    let (status, _) = send_json(&app, "DELETE", "/api/spaces/fitness", None).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, proj_after_val) = send_json(
+        &app,
+        "GET",
+        &format!("/api/projects/{}", project.id),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let proj_after: Project = serde_json::from_value(proj_after_val).unwrap();
+    assert_eq!(proj_after.id, project.id);
+    assert_eq!(proj_after.name, "Marathon Prep");
+    assert_ne!(proj_after.domain, "fitness");
+    assert!(!proj_after.domain.is_empty());
+
+    // 5. Create custom module "books" with cards renderer
+    let (status, mod_val) = send_json(
+        &app,
+        "POST",
+        "/api/modules",
+        Some(json!({
+            "id": "books",
+            "name": "Books",
+            "category": "custom",
+            "description": "Personal reading library",
+            "renderer": "cards",
+            "statuses": ["wishlist", "reading", "finished"],
+            "fields": [
+                { "key": "author", "label": "Author", "type": "text", "options": [] }
+            ]
+        })),
+    )
+    .await;
+    assert!(status.is_success());
+    let books_mod: ModuleDefinition = serde_json::from_value(mod_val).unwrap();
+    assert_eq!(books_mod.id, "books");
+    assert_eq!(books_mod.renderer, "cards");
+    assert!(!books_mod.is_builtin);
+
+    // 6. Built-in module deletion is rejected (400), MCP upsert into "books" works, custom deletion succeeds (200)
+    let (status, _) = send_json(&app, "DELETE", "/api/modules/kanban", None).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let item_val = call_mcp_tool(
+        &mcp,
+        101,
+        "upsert_module_item",
+        json!({
+            "project": project.id,
+            "module_id": "books",
+            "title": "Designing Data-Intensive Applications",
+            "status": "reading",
+            "data": { "author": "Martin Kleppmann" }
+        }),
+    )
+    .await;
+    let book_item: ModuleItem = serde_json::from_value(item_val).unwrap();
+    assert_eq!(book_item.module_id, "books");
+    assert_eq!(book_item.status, "reading");
+
+    let (status, _) = send_json(&app, "DELETE", "/api/modules/books", None).await;
+    assert_eq!(status, StatusCode::OK);
+
+    // 7. Save & retrieve user settings (theme, density, custom home_widgets)
+    let custom_home_widgets = json!([
+        { "id": "kpis", "enabled": true },
+        { "id": "projects", "enabled": true },
+        { "id": "agents", "enabled": false },
+        { "id": "attention", "enabled": false }
+    ]);
+    let (status, _) = send_json(
+        &app,
+        "PUT",
+        "/api/settings",
+        Some(json!({
+            "theme": "sand-light",
+            "accent": "#6366f1",
+            "density": "compact",
+            "default_view": "today",
+            "today_widgets": [
+                { "id": "kpis", "enabled": true },
+                { "id": "focus", "enabled": true },
+                { "id": "habits", "enabled": true },
+                { "id": "inbox", "enabled": true },
+                { "id": "queue", "enabled": true }
+            ],
+            "home_widgets": custom_home_widgets
+        })),
+    )
+    .await;
+    assert!(status.is_success());
+
+    let (status, settings_val) = send_json(&app, "GET", "/api/settings", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let prefs: UserPreferences = serde_json::from_value(settings_val).unwrap();
+    assert_eq!(prefs.theme, "sand-light");
+    assert_eq!(prefs.density, "compact");
+    assert!(prefs
+        .home_widgets
+        .iter()
+        .any(|w| w.id == "agents" && !w.enabled));
+
+    // 8. Re-create custom space and round-trip Setup Pack export/import into a fresh DB
+    let (status, _) = send_json(
+        &app,
+        "POST",
+        "/api/spaces",
+        Some(json!({
+            "id": "studio",
+            "name": "Studio",
+            "icon": "🎨",
+            "color": "#ec4899"
+        })),
+    )
+    .await;
+    assert!(status.is_success());
+
+    let (status, pack_val) = send_json(&app, "GET", "/api/setup/export", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let pack: SetupPack = serde_json::from_value(pack_val.clone()).unwrap();
+    assert_eq!(pack.preferences.theme, "sand-light");
+    assert!(pack.spaces.iter().any(|s| s.id == "studio"));
+
+    let (fresh_db, fresh_reg) = setup();
+    let fresh_app = build_router(AppState::new(fresh_db, fresh_reg));
+
+    let (status, _) = send_json(&fresh_app, "POST", "/api/setup/import", Some(pack_val)).await;
+    assert!(status.is_success());
+
+    let (status, imported_settings_val) = send_json(&fresh_app, "GET", "/api/settings", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let imported_prefs: UserPreferences = serde_json::from_value(imported_settings_val).unwrap();
+    assert_eq!(imported_prefs.theme, "sand-light");
+    assert_eq!(imported_prefs.density, "compact");
+
+    let (status, imported_spaces_val) = send_json(&fresh_app, "GET", "/api/spaces", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let imported_spaces: Vec<Space> = serde_json::from_value(imported_spaces_val).unwrap();
+    assert!(imported_spaces.iter().any(|s| s.id == "studio"));
+}
+
+#[tokio::test]
+async fn v02_recurring_tasks_and_legacy_domain_migration() {
+    let (db, reg) = setup();
+    let app = build_router(AppState::new(db, reg));
+
+    // 1. Create a project and a weekly recurring task with 2 completed checklist items
+    let (status, proj_val) = send_json(
+        &app,
+        "POST",
+        "/api/projects",
+        Some(json!({
+            "name": "Recurring Ops",
+            "template_id": "dev"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let project: Project = serde_json::from_value(proj_val).unwrap();
+
+    let (status, task_val) = send_json(
+        &app,
+        "POST",
+        "/api/tasks",
+        Some(json!({
+            "project_id": project.id,
+            "title": "Weekly dependency audit",
+            "status": "todo",
+            "priority": "medium",
+            "due_date": "2026-12-07",
+            "recurrence": "weekly",
+            "checklist": [
+                { "id": "chk-1", "text": "Run cargo audit", "done": true },
+                { "id": "chk-2", "text": "Review Dependabot PRs", "done": true }
+            ]
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let task: Task = serde_json::from_value(task_val).unwrap();
+    assert_eq!(task.recurrence.as_deref(), Some("weekly"));
+
+    // 2. Completing the recurring task spawns the next weekly occurrence with reset checklist
+    let (status, done_val) = send_json(
+        &app,
+        "PATCH",
+        &format!("/api/tasks/{}", task.id),
+        Some(json!({ "status": "done" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let done_task: Task = serde_json::from_value(done_val).unwrap();
+    assert_eq!(done_task.status, "done");
+
+    let (status, tasks_val) = send_json(
+        &app,
+        "GET",
+        &format!("/api/tasks?project_id={}", project.id),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let tasks: Vec<Task> = serde_json::from_value(tasks_val).unwrap();
+    assert_eq!(tasks.len(), 2);
+
+    let completed = tasks.iter().find(|t| t.id == task.id).unwrap();
+    assert_eq!(completed.status, "done");
+
+    let spawned = tasks.iter().find(|t| t.id != task.id).unwrap();
+    assert_eq!(spawned.status, "todo");
+    assert_eq!(spawned.due_date.as_deref(), Some("2026-12-14"));
+    assert_eq!(spawned.recurrence.as_deref(), Some("weekly"));
+    assert_eq!(spawned.checklist.len(), 2);
+    assert!(
+        spawned.checklist.iter().all(|item| !item.done),
+        "expected spawned checklist items to reset to done=false: {:?}",
+        spawned.checklist
+    );
+
+    // 3. Migrate a legacy v0.1 database with hardcoded CHECK (domain IN ('dev', 'academic', 'life'))
+    let tmp = tempfile::NamedTempFile::new().unwrap();
+    {
+        let conn = rusqlite::Connection::open(tmp.path()).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE projects (
+                id TEXT PRIMARY KEY,
+                slug TEXT NOT NULL UNIQUE,
+                name TEXT NOT NULL,
+                description TEXT NOT NULL DEFAULT '',
+                lifecycle TEXT NOT NULL DEFAULT 'active' CHECK (lifecycle IN ('active', 'sidelined', 'completed', 'archived')),
+                domain TEXT NOT NULL DEFAULT 'dev' CHECK (domain IN ('dev', 'academic', 'life')),
+                template_id TEXT NOT NULL DEFAULT 'dev',
+                enabled_modules TEXT NOT NULL DEFAULT '[\"kanban\"]',
+                columns_json TEXT NOT NULL DEFAULT '[\"todo\",\"done\"]',
+                wip_limits_json TEXT NOT NULL DEFAULT '{\"in_progress\":3}',
+                repo_path TEXT,
+                resume_summary TEXT NOT NULL DEFAULT '',
+                custom_fields TEXT NOT NULL DEFAULT '{}',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            CREATE TABLE inbox_items (
+                id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                notes TEXT NOT NULL DEFAULT '',
+                domain TEXT NOT NULL DEFAULT 'life' CHECK (domain IN ('dev', 'academic', 'life')),
+                status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'promoted', 'archived')),
+                promoted_task_id TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            INSERT INTO projects (id, slug, name, domain, created_at, updated_at)
+            VALUES ('legacy-1', 'legacy-1', 'Legacy Project', 'dev', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');",
+        )
+        .unwrap();
+    }
+
+    let migrated_db = Database::open(tmp.path()).expect("legacy v0.1 DB should migrate cleanly");
+    let custom_proj = migrated_db
+        .create_project(CreateProjectInput {
+            name: "Startup Launch".into(),
+            slug: None,
+            description: "Custom space after v0.1 migration".into(),
+            domain: Some("startup".into()),
+            template_id: Some("dev".into()),
+            enabled_modules: None,
+            columns: None,
+            wip_limits: None,
+            repo_path: None,
+            resume_summary: String::new(),
+            custom_fields: None,
+        })
+        .expect("creating project with custom domain 'startup' should succeed after migration");
+    assert_eq!(custom_proj.domain, "startup");
+    assert!(migrated_db.get_project("legacy-1").unwrap().is_some());
+}
+
+#[tokio::test]
+async fn v02_dropin_plugins_discovery_and_traversal_guard() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let plugins_dir = tmp.path().to_path_buf();
+    let demo_dir = plugins_dir.join("demo-plugin");
+    std::fs::create_dir_all(&demo_dir).unwrap();
+
+    std::fs::write(
+        demo_dir.join("manifest.json"),
+        serde_json::to_string_pretty(&json!({
+            "id": "demo-plugin",
+            "name": "Demo Plugin",
+            "version": "0.1.0",
+            "description": "Drop-in plugin test",
+            "entry": "module.js",
+            "css": "theme.css",
+            "module_id": "demo"
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    std::fs::write(demo_dir.join("module.js"), "export function render() {}\n").unwrap();
+    std::fs::write(demo_dir.join("theme.css"), ".demo-plugin { color: inherit; }\n").unwrap();
+    std::fs::write(plugins_dir.join("secret.txt"), "top-secret\n").unwrap();
+
+    let (db, reg) = setup();
+    let state = AppState::new(db, reg).with_plugins_dir(plugins_dir);
+    let app = build_router(state);
+
+    // 1. Discover drop-in plugins via GET /api/plugins
+    let (status, plugins_val) = send_json(&app, "GET", "/api/plugins", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let plugins: Vec<PluginManifest> = serde_json::from_value(plugins_val).unwrap();
+    assert_eq!(plugins.len(), 1);
+    assert_eq!(plugins[0].id, "demo-plugin");
+    assert_eq!(plugins[0].entry.as_deref(), Some("module.js"));
+    assert_eq!(plugins[0].css.as_deref(), Some("theme.css"));
+    assert_eq!(plugins[0].module_id.as_deref(), Some("demo"));
+
+    // 2. Serve plugin JS asset with JavaScript Content-Type
+    let js_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/plugins/demo-plugin/module.js")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(js_res.status(), StatusCode::OK);
+    let content_type = js_res
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    assert!(
+        content_type.contains("application/javascript"),
+        "expected application/javascript content-type, got '{}'",
+        content_type
+    );
+    let js_bytes = to_bytes(js_res.into_body(), usize::MAX).await.unwrap();
+    assert!(String::from_utf8_lossy(&js_bytes).contains("export function render"));
+
+    // 3. Reject path traversal attempts -> 400 or 404
+    let traversal_res = app
+        .oneshot(
+            Request::builder()
+                .uri("/plugins/demo-plugin/..%2Fsecret.txt")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert!(
+        matches!(
+            traversal_res.status(),
+            StatusCode::BAD_REQUEST | StatusCode::NOT_FOUND
+        ),
+        "expected 400 or 404 for plugin path traversal, got {}",
         traversal_res.status()
     );
 }
