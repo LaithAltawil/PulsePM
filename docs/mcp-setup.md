@@ -75,7 +75,31 @@ PMS_NOTIFY_URL = "http://127.0.0.1:4310"
 
 ---
 
-## 5. Remote `/mcp` over HTTPS (`cloudflared` / Caddy + Token Guard)
+## 5. Connecting From Other Laptops to Your Home PC (`pms mcp --remote`)
+
+When you host PulsePM on your Home PC (for example over private HTTPS with `tailscale serve --bg 4310`, see [docs/home-pc-hosting.md](home-pc-hosting.md)), any other laptop can connect its local stdio MCP clients (Claude Code, Codex, Antigravity, Cursor) to your Home PC's single SQLite database using the built-in stdio-to-HTTPS bridge:
+
+```json
+{
+  "mcpServers": {
+    "pms": {
+      "command": "C:/path/to/pms.exe",
+      "args": ["mcp", "--remote", "https://home-pc.<tailnet>.ts.net/mcp"],
+      "env": {
+        "PMS_MCP_TOKEN": "<paste PMS_MCP_TOKEN from your Home PC secrets.env>"
+      }
+    }
+  }
+}
+```
+
+- **Zero local database required:** When `--remote` (or `PMS_REMOTE_URL`) is set, `pms mcp` never creates or touches a local SQLite file — it forwards JSON-RPC 2.0 requests directly over HTTPS with `Authorization: Bearer <PMS_MCP_TOKEN>` to your Home PC, where mutations also broadcast live SSE updates to every open browser and phone PWA.
+- **Optional secrets file on client laptops:** Instead of putting `PMS_MCP_TOKEN` or `--remote` in each IDE config, you can save `PMS_REMOTE_URL=https://home-pc.<tailnet>.ts.net/mcp` and `PMS_MCP_TOKEN=<secret>` in `$env:USERPROFILE\.pms\secrets.env` on the laptop, then run `pms.exe mcp` with no extra arguments.
+- **Direct HTTP/HTTPS MCP clients:** Clients that natively support Streamable HTTP MCP can connect directly to `https://home-pc.<tailnet>.ts.net/mcp` with `Authorization: Bearer <PMS_MCP_TOKEN>` (no bridge needed).
+
+---
+
+## 6. Public Remote `/mcp` over HTTPS (`cloudflared` / Caddy + Token Guard)
 
 Install `cloudflared` (e.g., `winget install Cloudflare.cloudflared`, or place `cloudflared.exe` at `C:\Users\<YOU>\.pms\bin\cloudflared.exe`). Generate a token with `pms.exe gen-secrets` (or save it in `~/.pms/secrets.env`) and run `pms serve` with `--mcp-token`:
 - `/mcp` requires `?token=<secret>` (or `Authorization: Bearer <secret>`).
@@ -93,7 +117,7 @@ Then open `https://chatgpt.com/#settings/Connectors` (with **Developer Mode** en
 
 ---
 
-## 6. Complete 15-Tool MCP Surface (100% PulsePM Coverage)
+## 7. Complete 15-Tool MCP Surface (100% PulsePM Coverage)
 
 ### Projects (4)
 - `list_projects` — List or filter projects by lifecycle (`active`, `sidelined`, `completed`, `archived`), domain, or search query.

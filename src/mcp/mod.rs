@@ -1355,6 +1355,144 @@ pub async fn run_stdio(
     Ok(())
 }
 
+fn normalize_remote_mcp_url(raw: &str) -> String {
+    let trimmed = raw.trim().trim_end_matches('/');
+    if trimmed.ends_with("/mcp") || trimmed.contains("/mcp?") {
+        trimmed.to_string()
+    } else {
+        format!("{}/mcp", trimmed)
+    }
+}
+
+pub async fn forward_remote_jsonrpc(
+    client: &reqwest::Client,
+    remote_url: &str,
+    token: Option<&str>,
+    req: &Value,
+) -> Option<Value> {
+    let req_id = req.get("id").cloned();
+    let endpoint = normalize_remote_mcp_url(remote_url);
+    let body = match serde_json::to_string(req) {
+        Ok(b) => b,
+        Err(err) => {
+            return req_id.map(|id| jsonrpc_error(id, -32603, format!("Serialize error: {}", err)));
+        }
+    };
+
+    let mut builder = client
+        .post(&endpoint)
+        .header("Content-Type", "application/json")
+        .header("Accept", "application/json")
+        .body(body);
+
+    if let Some(tok) = token.map(str::trim).filter(|s| !s.is_empty()) {
+        builder = builder.header("Authorization", format!("Bearer {}", tok));
+    }
+
+    let resp = match builder.send().await {
+        Ok(r) => r,
+        Err(err) => {
+            let root = anyhow::Error::new(err);
+            return req_id.map(|id| {
+                jsonrpc_error(
+                    id,
+                    -32000,
+                    format!("Remote MCP request failed ({}): {:#}", endpoint, root),
+                )
+            });
+        }
+    };
+
+    let status = resp.status();
+    let text = match resp.text().await {
+        Ok(t) => t,
+        Err(err) => {
+            return req_id.map(|id| {
+                jsonrpc_error(
+                    id,
+                    -32000,
+                    format!("Failed to read remote MCP response: {}", err),
+                )
+            });
+        }
+    };
+
+    if status == reqwest::StatusCode::ACCEPTED || status == reqwest::StatusCode::NO_CONTENT {
+        return None;
+    }
+
+    if !status.is_success() {
+        let detail = text.trim();
+        return req_id.map(|id| {
+            jsonrpc_error(
+                id,
+                -32000,
+                format!(
+                    "Remote MCP HTTP {}: {}",
+                    status.as_u16(),
+                    if detail.is_empty() {
+                        status.canonical_reason().unwrap_or("Error")
+                    } else {
+                        detail
+                    }
+                ),
+            )
+        });
+    }
+
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+
+    match serde_json::from_str::<Value>(trimmed) {
+        Ok(val) => Some(val),
+        Err(err) => req_id.map(|id| {
+            jsonrpc_error(
+                id,
+                -32000,
+                format!("Invalid JSON from remote MCP server: {}", err),
+            )
+        }),
+    }
+}
+
+pub async fn run_stdio_remote(remote_url: String, token: Option<String>) -> Result<()> {
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(30))
+        .build()?;
+    let endpoint = normalize_remote_mcp_url(&remote_url);
+    let stdin = tokio::io::stdin();
+    let stdout = tokio::io::stdout();
+    let mut lines = BufReader::new(stdin).lines();
+    let mut writer = BufWriter::new(stdout);
+
+    while let Some(line) = lines.next_line().await? {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+
+        let response = match serde_json::from_str::<Value>(trimmed) {
+            Ok(req) => forward_remote_jsonrpc(&client, &endpoint, token.as_deref(), &req).await,
+            Err(err) => Some(jsonrpc_error(
+                Value::Null,
+                -32700,
+                format!("Parse error: {}", err),
+            )),
+        };
+
+        if let Some(resp) = response {
+            let encoded = serde_json::to_string(&resp)?;
+            writer.write_all(encoded.as_bytes()).await?;
+            writer.write_all(b"\n").await?;
+            writer.flush().await?;
+        }
+    }
+
+    Ok(())
+}
+
 fn parse_http_host_port(url: &str) -> Option<String> {
     let trimmed = url.trim();
     if trimmed.is_empty() {

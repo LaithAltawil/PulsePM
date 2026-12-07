@@ -2065,3 +2065,129 @@ async fn v02_dropin_plugins_discovery_and_traversal_guard() {
         traversal_res.status()
     );
 }
+
+#[tokio::test]
+async fn remote_mcp_stdio_bridge_forwards_auth_and_rejects_bad_token() {
+    let (db, reg) = setup();
+    let secret = "bridge-secret-tok";
+    let state = AppState::with_mcp_token(db.clone(), reg, Some(secret.into()));
+    let app = build_router(state);
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind ephemeral port");
+    let addr = listener.local_addr().unwrap();
+    let server_handle = tokio::spawn(async move {
+        let _ = axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .await;
+    });
+
+    let client = reqwest::Client::new();
+    // Base URL without `/mcp` verifies automatic `/mcp` normalization
+    let base_url = format!("http://{}", addr);
+
+    // 1. initialize succeeds with valid bearer token
+    let init_resp = pms::mcp::forward_remote_jsonrpc(
+        &client,
+        &base_url,
+        Some(secret),
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": { "protocolVersion": "2025-03-26" }
+        }),
+    )
+    .await
+    .expect("initialize response");
+    assert_eq!(
+        init_resp["result"]["serverInfo"]["version"],
+        "0.2.0",
+        "unexpected initialize response: {}",
+        init_resp
+    );
+
+    // 2. notifications/initialized returns None (HTTP 202 Accepted)
+    let notif_resp = pms::mcp::forward_remote_jsonrpc(
+        &client,
+        &base_url,
+        Some(secret),
+        &json!({
+            "jsonrpc": "2.0",
+            "method": "notifications/initialized"
+        }),
+    )
+    .await;
+    assert!(notif_resp.is_none());
+
+    // 3. tools/list returns all 15 locked tools
+    let list_resp = pms::mcp::forward_remote_jsonrpc(
+        &client,
+        &format!("{}/mcp", base_url),
+        Some(secret),
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/list",
+            "params": {}
+        }),
+    )
+    .await
+    .expect("tools/list response");
+    let tools = list_resp["result"]["tools"].as_array().expect("tools array");
+    assert_eq!(tools.len(), 15);
+
+    // 4. tools/call create_project persists into the remote server's SQLite DB
+    let create_resp = pms::mcp::forward_remote_jsonrpc(
+        &client,
+        &base_url,
+        Some(secret),
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {
+                "name": "create_project",
+                "arguments": {
+                    "name": "Remote Bridge Project",
+                    "domain": "dev"
+                }
+            }
+        }),
+    )
+    .await
+    .expect("create_project response");
+    assert_eq!(create_resp["result"]["isError"], false);
+    let projects = db.list_projects(None, None).unwrap();
+    assert!(
+        projects.iter().any(|p| p.name == "Remote Bridge Project"),
+        "expected created project in remote DB"
+    );
+
+    // 5. Wrong bearer token returns JSON-RPC -32000 containing HTTP 401
+    let bad_resp = pms::mcp::forward_remote_jsonrpc(
+        &client,
+        &base_url,
+        Some("wrong-token"),
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "tools/list",
+            "params": {}
+        }),
+    )
+    .await
+    .expect("unauthorized error response");
+    assert_eq!(bad_resp["error"]["code"], -32000);
+    let err_msg = bad_resp["error"]["message"].as_str().unwrap_or("");
+    assert!(
+        err_msg.contains("401"),
+        "expected HTTP 401 in error message, got '{}'",
+        err_msg
+    );
+
+    server_handle.abort();
+}

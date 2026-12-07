@@ -60,13 +60,31 @@ Pair PulsePM's built-in protections with one of these open-source networking too
 | **`cloudflared`** | Outbound encrypted tunnel (Apache-2.0) | **~15 MB** | Public HTTPS `/mcp` or dashboard without router port-forwarding |
 | **`frp`** | Self-hosted reverse proxy tunnel (Apache-2.0) | **~10 MB** | Routing through your own cheap VPS without opening home ports |
 
-### Option A — WireGuard or Tailscale / Headscale (Private Mesh, Zero Public Exposure)
+### Option A (Recommended) — Tailscale Serve (Private HTTPS for UI, Phone PWA & MCP)
+
+Browsers require **HTTPS** on non-localhost URLs to register Service Workers and install PulsePM as a native mobile PWA. **`tailscale serve`** gives your Home PC an automatic private Let's Encrypt HTTPS URL (`https://<home-pc>.<tailnet>.ts.net`) accessible **only** to your signed-in Tailscale devices — zero router port-forwarding, zero public internet exposure, and `pms.exe` stays bound strictly to `127.0.0.1`:
+
+1. Install **Tailscale** on your Home PC, phone, and any other laptops, sign in to the same Tailscale account, and enable **MagicDNS + HTTPS Certificates** in your Tailscale admin console.
+2. On your Home PC, install PulsePM bound strictly to loopback with `--trust-proxy`:
+   ```powershell
+   .\scripts\install-home-pc.ps1 -HostAddr 127.0.0.1 -Port 4310 -TrustProxy
+   ```
+3. Expose port `4310` privately over HTTPS to your tailnet (persists across reboots):
+   ```powershell
+   tailscale serve --bg 4310
+   ```
+4. **Access UI + Phone PWA from any device:** Open `https://<home-pc>.<tailnet>.ts.net` on your phone or laptop, sign in once with `PMS_APP_PASSWORD` from `$env:USERPROFILE\.pms\secrets.env` (14-day `HttpOnly; Secure` session), and install it to your Home Screen (see Section 4).
+5. **Access MCP from other laptops or mobile AI apps:**
+   - **Direct Streamable HTTP MCP** (clients supporting remote HTTP MCP + bearer auth): point to `https://<home-pc>.<tailnet>.ts.net/mcp` with `Authorization: Bearer <PMS_MCP_TOKEN>` (or `?token=<PMS_MCP_TOKEN>`).
+   - **Stdio MCP clients on another laptop** (Claude Code, Codex, Antigravity, Cursor): copy `pms.exe` to the laptop and use the built-in stdio-to-HTTPS bridge (`pms.exe mcp --remote https://<home-pc>.<tailnet>.ts.net/mcp` with `PMS_MCP_TOKEN`). See [docs/mcp-setup.md](mcp-setup.md) Section 5 for the exact JSON snippet.
+
+### Option B — Plain WireGuard or Tailscale HTTP (LAN/VPN Only)
 
 1. Connect your Home PC, laptop, and phone via **WireGuard** (or **Tailscale** / self-hosted **Headscale**).
 2. Run `.\scripts\install-home-pc.ps1` (defaults to `-HostAddr 0.0.0.0 -Port 4310`, loading `PMS_APP_PASSWORD` from `$env:USERPROFILE\.pms\secrets.env`).
 3. On your phone or laptop, open `http://<home-pc-vpn-ip-or-tailnet-name>:4310` and sign in with the password from `$env:USERPROFILE\.pms\secrets.env`.
 
-### Option B — Caddy / `cloudflared` / `frp` (HTTPS Reverse Proxy or Tunnel)
+### Option C — Caddy / `cloudflared` / `frp` (Public Domain HTTPS Reverse Proxy or Tunnel)
 
 Keep PulsePM bound strictly to loopback (`127.0.0.1`) with `--trust-proxy` so the proxy terminates TLS in front of it:
 

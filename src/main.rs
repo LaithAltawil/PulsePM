@@ -53,11 +53,17 @@ enum Commands {
         #[arg(long, env = "PMS_TRUST_PROXY", default_value_t = false)]
         trust_proxy: bool,
     },
-    /// Run as a stdio MCP server (for Claude Code, Codex, Antigravity)
+    /// Run as a stdio MCP server (local SQLite, or bridge to a remote Home-PC server via --remote)
     Mcp {
-        /// Optional base URL of running `pms serve` instance for instant SSE dashboard pings
+        /// Optional base URL of running local `pms serve` instance for instant SSE dashboard pings
         #[arg(long, env = "PMS_NOTIFY_URL", default_value = "http://127.0.0.1:4310")]
         notify_url: String,
+        /// Optional remote PulsePM MCP endpoint (e.g. https://home-pc.tail1234.ts.net/mcp) for stdio-to-HTTPS bridging
+        #[arg(long, env = "PMS_REMOTE_URL")]
+        remote: Option<String>,
+        /// Optional MCP Bearer token when bridging to a remote PulsePM server
+        #[arg(long, env = "PMS_MCP_TOKEN")]
+        mcp_token: Option<String>,
     },
     /// Export a project to markdown, json, or bibtex
     Export {
@@ -198,8 +204,11 @@ async fn main() -> Result<()> {
             )
             .await?;
         }
-        Commands::Mcp { notify_url } => {
-            let (db, registry) = open_db_and_registry(cli.db, cli.backup_dir)?;
+        Commands::Mcp {
+            notify_url,
+            remote,
+            mcp_token,
+        } => {
             // Never log to stdout in stdio MCP mode; stderr only
             tracing_subscriber::fmt()
                 .with_writer(std::io::stderr)
@@ -208,7 +217,13 @@ async fn main() -> Result<()> {
                         .unwrap_or_else(|_| "pms=warn".into()),
                 )
                 .init();
-            pms::mcp::run_stdio(db, registry, Some(notify_url)).await?;
+
+            if let Some(remote_url) = remote.filter(|s| !s.trim().is_empty()) {
+                pms::mcp::run_stdio_remote(remote_url, mcp_token).await?;
+            } else {
+                let (db, registry) = open_db_and_registry(cli.db, cli.backup_dir)?;
+                pms::mcp::run_stdio(db, registry, Some(notify_url)).await?;
+            }
         }
         Commands::Export { project, format } => {
             let (db, registry) = open_db_and_registry(cli.db, cli.backup_dir)?;
